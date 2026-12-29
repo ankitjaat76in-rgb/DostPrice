@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicLong
  * AskAnything — Zero-server, OLED Dark Mode Android assistant.
  * - Clean 56dp centered top bar sitting strictly below the system status bar
  * - Edge-to-edge IME window insets: hides bottom nav & pushes input bar cleanly above keyboard
+ * - Safe try/catch initialization guards for WindowInsets, SavedStorage, and WebView engines
  * - Welcome card with 12 clickable #hashtag feature chips
  * - Mode B: 5-site live shopping price, review & return-policy checker
  * - Mode C: Direct Wikipedia REST API -> DuckDuckGo Instant Answer API -> WebView fallback
@@ -48,48 +49,48 @@ class MainActivity : AppCompatActivity() {
 
     private enum class AppTab { HOME, SAVED, SETTINGS }
 
-    private lateinit var rootContainer: FrameLayout
-    private lateinit var hiddenWebViewContainer: FrameLayout
-    private lateinit var chatRecyclerView: RecyclerView
-    private lateinit var savedTabContainer: View
-    private lateinit var settingsTabContainer: View
-    private lateinit var inputBarWrapper: LinearLayout
-    private lateinit var bottomNavDivider: View
-    private lateinit var bottomNavBar: LinearLayout
+    private var rootContainer: FrameLayout? = null
+    private var hiddenWebViewContainer: FrameLayout? = null
+    private var chatRecyclerView: RecyclerView? = null
+    private var savedTabContainer: View? = null
+    private var settingsTabContainer: View? = null
+    private var inputBarWrapper: LinearLayout? = null
+    private var bottomNavDivider: View? = null
+    private var bottomNavBar: LinearLayout? = null
 
-    private lateinit var etMessage: EditText
-    private lateinit var btnSend: ImageButton
-    private lateinit var btnMic: ImageButton
-    private lateinit var btnClearChat: ImageButton
+    private var etMessage: EditText? = null
+    private var btnSend: ImageButton? = null
+    private var btnMic: ImageButton? = null
+    private var btnClearChat: ImageButton? = null
 
     // Bottom Navigation Views
-    private lateinit var navHome: LinearLayout
-    private lateinit var navNewChat: LinearLayout
-    private lateinit var navSaved: LinearLayout
-    private lateinit var navSettings: LinearLayout
-    private lateinit var ivNavHome: ImageView
-    private lateinit var tvNavHome: TextView
-    private lateinit var ivNavSaved: ImageView
-    private lateinit var tvNavSaved: TextView
-    private lateinit var ivNavSettings: ImageView
-    private lateinit var tvNavSettings: TextView
+    private var navHome: LinearLayout? = null
+    private var navNewChat: LinearLayout? = null
+    private var navSaved: LinearLayout? = null
+    private var navSettings: LinearLayout? = null
+    private var ivNavHome: ImageView? = null
+    private var tvNavHome: TextView? = null
+    private var ivNavSaved: ImageView? = null
+    private var tvNavSaved: TextView? = null
+    private var ivNavSettings: ImageView? = null
+    private var tvNavSettings: TextView? = null
 
     // Saved Tab Views
-    private lateinit var savedRecyclerView: RecyclerView
-    private lateinit var savedEmptyState: LinearLayout
-    private lateinit var savedAdapter: SavedDealsAdapter
+    private var savedRecyclerView: RecyclerView? = null
+    private var savedEmptyState: LinearLayout? = null
+    private var savedAdapter: SavedDealsAdapter? = null
 
     // Settings Tab Views
-    private lateinit var rgDostStyle: RadioGroup
-    private lateinit var rbStyleHinglish: RadioButton
-    private lateinit var rbStyleEnglish: RadioButton
-    private lateinit var switchMiniGame: SwitchMaterial
-    private lateinit var btnClearAllSaved: TextView
+    private var rgDostStyle: RadioGroup? = null
+    private var rbStyleHinglish: RadioButton? = null
+    private var rbStyleEnglish: RadioButton? = null
+    private var switchMiniGame: SwitchMaterial? = null
+    private var btnClearAllSaved: TextView? = null
 
     private lateinit var savedStorage: SavedStorage
     private lateinit var adapter: ChatAdapter
-    private lateinit var priceFetcher: LivePriceFetcher
-    private lateinit var webAnswerer: MultiSourceWebAnswerer
+    private var priceFetcher: LivePriceFetcher? = null
+    private var webAnswerer: MultiSourceWebAnswerer? = null
 
     // Strictly in-memory chat state — zero Room, SQLite, or server storage.
     private val messages = mutableListOf<ChatMessage>()
@@ -119,25 +120,49 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
         setContentView(R.layout.activity_main)
 
-        savedStorage = SavedStorage(this)
+        savedStorage = try {
+            SavedStorage(this)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            SavedStorage(applicationContext)
+        }
+
         bindViews()
         applyEdgeToEdgeImeInsets()
-        priceFetcher = LivePriceFetcher(this, hiddenWebViewContainer)
-        webAnswerer = MultiSourceWebAnswerer(this, hiddenWebViewContainer)
+
+        val webContainer = hiddenWebViewContainer
+        if (webContainer != null) {
+            try {
+                priceFetcher = LivePriceFetcher(this, webContainer)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            try {
+                webAnswerer = MultiSourceWebAnswerer(this, webContainer)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
 
         setupChatList()
         setupSavedTab()
         setupSettingsTab()
         setupBottomNav()
 
-        btnSend.setOnClickListener { submitTypedMessage() }
-        btnMic.setOnClickListener { startVoiceSearch() }
-        btnClearChat.setOnClickListener { clearChatAndReset() }
+        btnSend?.setOnClickListener { submitTypedMessage() }
+        btnMic?.setOnClickListener { startVoiceSearch() }
+        btnClearChat?.setOnClickListener { clearChatAndReset() }
 
-        etMessage.setOnEditorActionListener { _, actionId, _ ->
+        etMessage?.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 submitTypedMessage()
                 true
@@ -152,33 +177,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyEdgeToEdgeImeInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val isKeyboardVisible = ime.bottom > 0
+        val root = rootContainer ?: return
+        try {
+            ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+                try {
+                    val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                    val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                    val isKeyboardVisible = ime.bottom > 0
 
-            // Keep top bar cleanly below status bar & push input bar cleanly above keyboard
-            view.setPadding(
-                systemBars.left,
-                systemBars.top,
-                systemBars.right,
-                maxOf(systemBars.bottom, ime.bottom)
-            )
+                    // Keep top bar cleanly below status bar & push input bar cleanly above keyboard
+                    view.setPadding(
+                        systemBars.left,
+                        systemBars.top,
+                        systemBars.right,
+                        maxOf(systemBars.bottom, ime.bottom)
+                    )
 
-            // Hide 4-button bottom nav while typing so the input bar has full breathing room
-            val navVisibility = if (isKeyboardVisible) View.GONE else View.VISIBLE
-            bottomNavDivider.visibility = navVisibility
-            bottomNavBar.visibility = navVisibility
+                    // Hide 4-button bottom nav while typing so the input bar has full breathing room
+                    val navVisibility = if (isKeyboardVisible) View.GONE else View.VISIBLE
+                    bottomNavDivider?.visibility = navVisibility
+                    bottomNavBar?.visibility = navVisibility
 
-            if (isKeyboardVisible && !wasKeyboardVisible && activeTab == AppTab.HOME && messages.isNotEmpty()) {
-                chatRecyclerView.post {
-                    chatRecyclerView.scrollToPosition(messages.lastIndex)
+                    if (isKeyboardVisible && !wasKeyboardVisible && activeTab == AppTab.HOME && messages.isNotEmpty()) {
+                        chatRecyclerView?.post {
+                            chatRecyclerView?.scrollToPosition(messages.lastIndex)
+                        }
+                    }
+                    wasKeyboardVisible = isKeyboardVisible
+                } catch (e: Exception) {
+                    e.printStackTrace()
                 }
+                insets
             }
-            wasKeyboardVisible = isKeyboardVisible
-            insets
+            ViewCompat.requestApplyInsets(root)
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
-        ViewCompat.requestApplyInsets(rootContainer)
     }
 
     private fun bindViews() {
@@ -207,14 +241,14 @@ class MainActivity : AppCompatActivity() {
         ivNavSettings = findViewById(R.id.ivNavSettings)
         tvNavSettings = findViewById(R.id.tvNavSettings)
 
-        savedRecyclerView = savedTabContainer.findViewById(R.id.savedRecyclerView)
-        savedEmptyState = savedTabContainer.findViewById(R.id.savedEmptyState)
+        savedRecyclerView = savedTabContainer?.findViewById(R.id.savedRecyclerView)
+        savedEmptyState = savedTabContainer?.findViewById(R.id.savedEmptyState)
 
-        rgDostStyle = settingsTabContainer.findViewById(R.id.rgDostStyle)
-        rbStyleHinglish = settingsTabContainer.findViewById(R.id.rbStyleHinglish)
-        rbStyleEnglish = settingsTabContainer.findViewById(R.id.rbStyleEnglish)
-        switchMiniGame = settingsTabContainer.findViewById(R.id.switchMiniGame)
-        btnClearAllSaved = settingsTabContainer.findViewById(R.id.btnClearAllSaved)
+        rgDostStyle = settingsTabContainer?.findViewById(R.id.rgDostStyle)
+        rbStyleHinglish = settingsTabContainer?.findViewById(R.id.rbStyleHinglish)
+        rbStyleEnglish = settingsTabContainer?.findViewById(R.id.rbStyleEnglish)
+        switchMiniGame = settingsTabContainer?.findViewById(R.id.switchMiniGame)
+        btnClearAllSaved = settingsTabContainer?.findViewById(R.id.btnClearAllSaved)
     }
 
     private fun setupChatList() {
@@ -243,18 +277,20 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
+        chatRecyclerView?.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = false
         }
-        chatRecyclerView.adapter = adapter
+        chatRecyclerView?.adapter = adapter
     }
 
     private fun handleHashtagClick(feature: HashtagFeature) {
         if (feature.focusInputOnly) {
-            etMessage.hint = "Kuch bhi puch le bhai..."
-            etMessage.requestFocus()
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(etMessage, InputMethodManager.SHOW_IMPLICIT)
+            etMessage?.apply {
+                hint = "Kuch bhi puch le bhai..."
+                requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+            }
             return
         }
         handleUserInput(
@@ -281,19 +317,19 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, R.string.deal_removed_toast, Toast.LENGTH_SHORT).show()
             }
         )
-        savedRecyclerView.layoutManager = LinearLayoutManager(this)
-        savedRecyclerView.adapter = savedAdapter
+        savedRecyclerView?.layoutManager = LinearLayoutManager(this)
+        savedRecyclerView?.adapter = savedAdapter
     }
 
     private fun setupSettingsTab() {
         if (savedStorage.dostStyle == DostStyle.ENGLISH) {
-            rbStyleEnglish.isChecked = true
+            rbStyleEnglish?.isChecked = true
         } else {
-            rbStyleHinglish.isChecked = true
+            rbStyleHinglish?.isChecked = true
         }
-        switchMiniGame.isChecked = savedStorage.isMiniGameEnabled
+        switchMiniGame?.isChecked = savedStorage.isMiniGameEnabled
 
-        rgDostStyle.setOnCheckedChangeListener { _, checkedId ->
+        rgDostStyle?.setOnCheckedChangeListener { _, checkedId ->
             savedStorage.dostStyle = if (checkedId == R.id.rbStyleEnglish) {
                 DostStyle.ENGLISH
             } else {
@@ -301,11 +337,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        switchMiniGame.setOnCheckedChangeListener { _, isChecked ->
+        switchMiniGame?.setOnCheckedChangeListener { _, isChecked ->
             savedStorage.isMiniGameEnabled = isChecked
         }
 
-        btnClearAllSaved.setOnClickListener {
+        btnClearAllSaved?.setOnClickListener {
             savedStorage.clearAllSavedDeals()
             refreshSavedTab()
             adapter.notifyDataSetChanged()
@@ -314,44 +350,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupBottomNav() {
-        navHome.setOnClickListener { switchToTab(AppTab.HOME) }
-        navNewChat.setOnClickListener {
+        navHome?.setOnClickListener { switchToTab(AppTab.HOME) }
+        navNewChat?.setOnClickListener {
             clearChatAndReset()
             switchToTab(AppTab.HOME)
         }
-        navSaved.setOnClickListener {
+        navSaved?.setOnClickListener {
             refreshSavedTab()
             switchToTab(AppTab.SAVED)
         }
-        navSettings.setOnClickListener { switchToTab(AppTab.SETTINGS) }
+        navSettings?.setOnClickListener { switchToTab(AppTab.SETTINGS) }
     }
 
     private fun switchToTab(tab: AppTab) {
         activeTab = tab
-        chatRecyclerView.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
-        inputBarWrapper.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
-        btnClearChat.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
-        savedTabContainer.visibility = if (tab == AppTab.SAVED) View.VISIBLE else View.GONE
-        settingsTabContainer.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
+        chatRecyclerView?.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
+        inputBarWrapper?.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
+        btnClearChat?.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
+        savedTabContainer?.visibility = if (tab == AppTab.SAVED) View.VISIBLE else View.GONE
+        settingsTabContainer?.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
 
         val activeColor = ContextCompat.getColor(this, R.color.bubble_user)
         val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
 
-        ivNavHome.imageTintList = ColorStateList.valueOf(if (tab == AppTab.HOME) activeColor else inactiveColor)
-        tvNavHome.setTextColor(if (tab == AppTab.HOME) activeColor else inactiveColor)
+        ivNavHome?.imageTintList = ColorStateList.valueOf(if (tab == AppTab.HOME) activeColor else inactiveColor)
+        tvNavHome?.setTextColor(if (tab == AppTab.HOME) activeColor else inactiveColor)
 
-        ivNavSaved.imageTintList = ColorStateList.valueOf(if (tab == AppTab.SAVED) activeColor else inactiveColor)
-        tvNavSaved.setTextColor(if (tab == AppTab.SAVED) activeColor else inactiveColor)
+        ivNavSaved?.imageTintList = ColorStateList.valueOf(if (tab == AppTab.SAVED) activeColor else inactiveColor)
+        tvNavSaved?.setTextColor(if (tab == AppTab.SAVED) activeColor else inactiveColor)
 
-        ivNavSettings.imageTintList = ColorStateList.valueOf(if (tab == AppTab.SETTINGS) activeColor else inactiveColor)
-        tvNavSettings.setTextColor(if (tab == AppTab.SETTINGS) activeColor else inactiveColor)
+        ivNavSettings?.imageTintList = ColorStateList.valueOf(if (tab == AppTab.SETTINGS) activeColor else inactiveColor)
+        tvNavSettings?.setTextColor(if (tab == AppTab.SETTINGS) activeColor else inactiveColor)
     }
 
     private fun refreshSavedTab() {
         val list = savedStorage.getSavedDeals()
-        savedAdapter.replaceAll(list)
-        savedEmptyState.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-        savedRecyclerView.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        savedAdapter?.replaceAll(list)
+        savedEmptyState?.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        savedRecyclerView?.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -362,8 +398,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        priceFetcher.destroy()
-        webAnswerer.destroy()
+        try {
+            priceFetcher?.destroy()
+            webAnswerer?.destroy()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
         messages.clear()
         pendingReadyMessages.clear()
         super.onDestroy()
@@ -374,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         pendingReadyMessages.clear()
         gameInteractedForBubble.clear()
         activeSearchingBubbleId = null
-        etMessage.hint = getString(R.string.input_hint)
+        etMessage?.hint = getString(R.string.input_hint)
         messages.add(ChatMessage.DateHeader(nextId(), getString(R.string.today_label)))
         messages.add(
             ChatMessage.WelcomeCard(
@@ -388,16 +428,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearChatAndReset() {
         mainHandler.removeCallbacksAndMessages(null)
-        priceFetcher.cancelAll()
-        webAnswerer.cancelAll()
+        try {
+            priceFetcher?.cancelAll()
+            webAnswerer?.cancelAll()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
         showWelcomeConversation()
     }
 
     private fun submitTypedMessage() {
-        val text = etMessage.text.toString().trim()
+        val text = etMessage?.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
-        etMessage.text.clear()
-        etMessage.hint = getString(R.string.input_hint)
+        etMessage?.text?.clear()
+        etMessage?.hint = getString(R.string.input_hint)
         handleUserInput(text, isVoice = false)
     }
 
@@ -480,8 +524,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runMultiSourceWebAnswer(question: String, style: DostStyle) {
-        priceFetcher.cancelAll()
-        webAnswerer.cancelAll()
+        val answerer = webAnswerer
+        if (answerer == null) {
+            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
+            return
+        }
+
+        priceFetcher?.cancelAll()
+        answerer.cancelAll()
 
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
@@ -499,7 +549,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        webAnswerer.fetchAnswer(question, object : MultiSourceWebAnswerer.AnswerCallback {
+        answerer.fetchAnswer(question, object : MultiSourceWebAnswerer.AnswerCallback {
             override fun onSourceProgress(
                 completedCount: Int,
                 totalCount: Int,
@@ -539,7 +589,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleProductUrlSearch(parsed: ParsedQuery, style: DostStyle) {
-        webAnswerer.cancelAll()
+        val fetcher = priceFetcher
+        if (fetcher == null) {
+            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
+            return
+        }
+
+        webAnswerer?.cancelAll()
         val url = parsed.extractedUrl ?: return
         val initialSites = parsed.targetSites
         val searchingId = nextId()
@@ -558,7 +614,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        priceFetcher.extractTitleFromProductUrl(url, style, object : LivePriceFetcher.LinkTitleCallback {
+        fetcher.extractTitleFromProductUrl(url, style, object : LivePriceFetcher.LinkTitleCallback {
             override fun onTitleExtracted(
                 cleanTitle: String?,
                 sourceSite: StoreSite?,
@@ -606,7 +662,12 @@ class MainActivity : AppCompatActivity() {
         style: DostStyle,
         seedResult: ProductResult?
     ) {
-        webAnswerer.cancelAll()
+        if (priceFetcher == null) {
+            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
+            return
+        }
+
+        webAnswerer?.cancelAll()
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
         activeSearchingBubbleId = searchingId
@@ -631,7 +692,7 @@ class MainActivity : AppCompatActivity() {
         style: DostStyle,
         seedResult: ProductResult?
     ) {
-        priceFetcher.fetchPrices(
+        priceFetcher?.fetchPrices(
             query = query,
             sites = sites,
             style = style,
@@ -692,7 +753,7 @@ class MainActivity : AppCompatActivity() {
                 readyBannerText = banner
             )
             adapter.notifyItemChanged(idx)
-            chatRecyclerView.scrollToPosition(idx)
+            chatRecyclerView?.scrollToPosition(idx)
 
             mainHandler.postDelayed({
                 if (pendingReadyMessages.containsKey(bubbleId) &&
@@ -740,7 +801,7 @@ class MainActivity : AppCompatActivity() {
         messages.add(message)
         val pos = messages.lastIndex
         adapter.notifyItemInserted(pos)
-        chatRecyclerView.scrollToPosition(pos)
+        chatRecyclerView?.scrollToPosition(pos)
     }
 
     private fun replaceMessage(messageId: Long, newMessage: ChatMessage) {
@@ -748,7 +809,7 @@ class MainActivity : AppCompatActivity() {
         if (idx != -1) {
             messages[idx] = newMessage
             adapter.notifyItemChanged(idx)
-            chatRecyclerView.scrollToPosition(idx)
+            chatRecyclerView?.scrollToPosition(idx)
         } else {
             appendMessage(newMessage)
         }

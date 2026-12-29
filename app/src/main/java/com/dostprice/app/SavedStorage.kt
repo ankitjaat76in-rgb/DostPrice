@@ -1,6 +1,7 @@
 package com.dostprice.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -21,11 +22,17 @@ data class SavedDeal(
 /**
  * Strictly local-only SharedPreferences + org.json.JSONArray storage.
  * Zero server, zero Room, zero SQLite.
- * Chat messages are NEVER saved here — only user-bookmarked deals and lightweight preferences.
+ * Every read/write and JSON parse is guarded against corrupt data.
  */
 class SavedStorage(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences? = try {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    } catch (e: Exception) {
+        e.printStackTrace()
+        null
+    }
+
     private val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.US)
 
     companion object {
@@ -37,23 +44,60 @@ class SavedStorage(context: Context) {
     }
 
     var dostStyle: DostStyle
-        get() = DostStyle.fromKey(prefs.getString(KEY_DOST_STYLE, DostStyle.HINGLISH.key))
-        set(value) = prefs.edit().putString(KEY_DOST_STYLE, value.key).apply()
+        get() = try {
+            DostStyle.fromKey(prefs?.getString(KEY_DOST_STYLE, DostStyle.HINGLISH.key))
+        } catch (e: Exception) {
+            e.printStackTrace()
+            DostStyle.HINGLISH
+        }
+        set(value) {
+            try {
+                prefs?.edit()?.putString(KEY_DOST_STYLE, value.key)?.apply()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
 
     var isMiniGameEnabled: Boolean
-        get() = prefs.getBoolean(KEY_MINI_GAME_ENABLED, true)
-        set(value) = prefs.edit().putBoolean(KEY_MINI_GAME_ENABLED, value).apply()
+        get() = try {
+            prefs?.getBoolean(KEY_MINI_GAME_ENABLED, true) ?: true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            true
+        }
+        set(value) {
+            try {
+                prefs?.edit()?.putBoolean(KEY_MINI_GAME_ENABLED, value)?.apply()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
 
     var dealRunnerBestScore: Int
-        get() = prefs.getInt(KEY_GAME_BEST_SCORE, 0)
+        get() = try {
+            prefs?.getInt(KEY_GAME_BEST_SCORE, 0) ?: 0
+        } catch (e: Exception) {
+            e.printStackTrace()
+            0
+        }
         set(value) {
-            if (value > dealRunnerBestScore) {
-                prefs.edit().putInt(KEY_GAME_BEST_SCORE, value).apply()
+            try {
+                if (value > dealRunnerBestScore) {
+                    prefs?.edit()?.putInt(KEY_GAME_BEST_SCORE, value)?.apply()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
         }
 
     fun getSavedDeals(): List<SavedDeal> {
-        val raw = prefs.getString(KEY_SAVED_DEALS, "[]") ?: "[]"
+        val raw = try {
+            prefs?.getString(KEY_SAVED_DEALS, "[]") ?: "[]"
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return emptyList()
+        }
+
         val list = mutableListOf<SavedDeal>()
         try {
             val arr = JSONArray(raw)
@@ -75,7 +119,8 @@ class SavedStorage(context: Context) {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            e.printStackTrace()
             return emptyList()
         }
         return list
@@ -86,9 +131,6 @@ class SavedStorage(context: Context) {
         return getSavedDeals().any { it.productUrl == normalized }
     }
 
-    /**
-     * Toggles saved state for a product card. Returns true if saved, false if removed.
-     */
     fun toggleSave(result: ProductResult, queryHint: String): Boolean {
         val safeUrl = QueryParser.sanitizeOfficialUrl(result.productUrl) ?: return false
         val current = getSavedDeals().toMutableList()
@@ -123,24 +165,32 @@ class SavedStorage(context: Context) {
     }
 
     fun clearAllSavedDeals() {
-        prefs.edit().remove(KEY_SAVED_DEALS).apply()
+        try {
+            prefs?.edit()?.remove(KEY_SAVED_DEALS)?.apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun persistDeals(deals: List<SavedDeal>) {
-        val arr = JSONArray()
-        deals.forEach { d ->
-            val obj = JSONObject().apply {
-                put("title", d.title)
-                put("priceInr", d.priceInr)
-                put("priceFormatted", d.priceFormatted)
-                put("siteName", d.siteName)
-                put("officialDomain", d.officialDomain)
-                put("productUrl", d.productUrl)
-                put("dateSaved", d.dateSaved)
-                put("queryHint", d.queryHint)
+        try {
+            val arr = JSONArray()
+            deals.forEach { d ->
+                val obj = JSONObject().apply {
+                    put("title", d.title)
+                    put("priceInr", d.priceInr)
+                    put("priceFormatted", d.priceFormatted)
+                    put("siteName", d.siteName)
+                    put("officialDomain", d.officialDomain)
+                    put("productUrl", d.productUrl)
+                    put("dateSaved", d.dateSaved)
+                    put("queryHint", d.queryHint)
+                }
+                arr.put(obj)
             }
-            arr.put(obj)
+            prefs?.edit()?.putString(KEY_SAVED_DEALS, arr.toString())?.apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
-        prefs.edit().putString(KEY_SAVED_DEALS, arr.toString()).apply()
     }
 }
