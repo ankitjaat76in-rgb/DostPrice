@@ -25,6 +25,9 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.switchmaterial.SwitchMaterial
@@ -35,28 +38,29 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * AskAnything — Zero-server, OLED Dark Mode Android assistant.
- * - Welcome card with 12 clickable #hashtag feature chips (shown on launch & + New Chat)
- * - Mode A: Casual small talk (Hinglish or Simple English)
- * - Mode B: 5-site live e-commerce price, review & return-policy checker
- * - Mode C: 4-source live general web answerer with cross-check & AI accuracy disclaimer
- * - Includes Deal Runner mini-game, Voice Search, Share-to-App, and 4-tab bottom nav.
+ * - Clean 56dp centered top bar sitting strictly below the system status bar
+ * - Edge-to-edge IME window insets: hides bottom nav & pushes input bar cleanly above keyboard
+ * - Welcome card with 12 clickable #hashtag feature chips
+ * - Mode B: 5-site live shopping price, review & return-policy checker
+ * - Mode C: Direct Wikipedia REST API -> DuckDuckGo Instant Answer API -> WebView fallback
  */
 class MainActivity : AppCompatActivity() {
 
     private enum class AppTab { HOME, SAVED, SETTINGS }
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var hiddenWebViewContainer: FrameLayout
     private lateinit var chatRecyclerView: RecyclerView
     private lateinit var savedTabContainer: View
     private lateinit var settingsTabContainer: View
     private lateinit var inputBarWrapper: LinearLayout
+    private lateinit var bottomNavDivider: View
+    private lateinit var bottomNavBar: LinearLayout
 
     private lateinit var etMessage: EditText
     private lateinit var btnSend: ImageButton
     private lateinit var btnMic: ImageButton
-    private lateinit var btnClearChat: LinearLayout
-    private lateinit var tvStatus: TextView
-    private lateinit var statusDot: View
+    private lateinit var btnClearChat: ImageButton
 
     // Bottom Navigation Views
     private lateinit var navHome: LinearLayout
@@ -96,6 +100,7 @@ class MainActivity : AppCompatActivity() {
     private val timeFormat = SimpleDateFormat("hh:mm a", Locale.US)
     private var activeTab = AppTab.HOME
     private var activeSearchingBubbleId: Long? = null
+    private var wasKeyboardVisible = false
 
     private val speechLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -114,10 +119,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
 
         savedStorage = SavedStorage(this)
         bindViews()
+        applyEdgeToEdgeImeInsets()
         priceFetcher = LivePriceFetcher(this, hiddenWebViewContainer)
         webAnswerer = MultiSourceWebAnswerer(this, hiddenWebViewContainer)
 
@@ -144,19 +151,50 @@ class MainActivity : AppCompatActivity() {
         handleIncomingShareIntent(intent)
     }
 
+    private fun applyEdgeToEdgeImeInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val isKeyboardVisible = ime.bottom > 0
+
+            // Keep top bar cleanly below status bar & push input bar cleanly above keyboard
+            view.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                maxOf(systemBars.bottom, ime.bottom)
+            )
+
+            // Hide 4-button bottom nav while typing so the input bar has full breathing room
+            val navVisibility = if (isKeyboardVisible) View.GONE else View.VISIBLE
+            bottomNavDivider.visibility = navVisibility
+            bottomNavBar.visibility = navVisibility
+
+            if (isKeyboardVisible && !wasKeyboardVisible && activeTab == AppTab.HOME && messages.isNotEmpty()) {
+                chatRecyclerView.post {
+                    chatRecyclerView.scrollToPosition(messages.lastIndex)
+                }
+            }
+            wasKeyboardVisible = isKeyboardVisible
+            insets
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
+    }
+
     private fun bindViews() {
+        rootContainer = findViewById(R.id.rootContainer)
         hiddenWebViewContainer = findViewById(R.id.hiddenWebViewContainer)
         chatRecyclerView = findViewById(R.id.chatRecyclerView)
         savedTabContainer = findViewById(R.id.savedTabContainer)
         settingsTabContainer = findViewById(R.id.settingsTabContainer)
         inputBarWrapper = findViewById(R.id.inputBarWrapper)
+        bottomNavDivider = findViewById(R.id.bottomNavDivider)
+        bottomNavBar = findViewById(R.id.bottomNavBar)
 
         etMessage = findViewById(R.id.etMessage)
         btnSend = findViewById(R.id.btnSend)
         btnMic = findViewById(R.id.btnMic)
         btnClearChat = findViewById(R.id.btnClearChat)
-        tvStatus = findViewById(R.id.tvStatus)
-        statusDot = findViewById(R.id.statusDot)
 
         navHome = findViewById(R.id.navHome)
         navNewChat = findViewById(R.id.navNewChat)
@@ -346,7 +384,6 @@ class MainActivity : AppCompatActivity() {
             )
         )
         adapter.notifyDataSetChanged()
-        setStatusReady()
     }
 
     private fun clearChatAndReset() {
@@ -409,7 +446,6 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        // Reject non-official / third-party redirect URLs strictly
         if (anyUrl != null && parsed.extractedUrl == null) {
             appendMessage(
                 ChatMessage.DostText(nextId(), DostResponder.unsupportedLinkReply(style), currentTime())
@@ -450,13 +486,12 @@ class MainActivity : AppCompatActivity() {
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
         activeSearchingBubbleId = searchingId
-        setStatusChecking()
 
         appendMessage(
             ChatMessage.DostSearching(
                 id = searchingId,
                 text = DostResponder.webSearchingReply(showGame = showGame, style = style),
-                totalSites = MultiSourceWebAnswerer.WebSource.entries.size,
+                totalSites = 3,
                 completedSites = 0,
                 showMiniGame = showGame,
                 progressUnit = "sources",
@@ -474,20 +509,19 @@ class MainActivity : AppCompatActivity() {
                 if (idx == -1) return
                 val current = messages[idx]
                 if (current is ChatMessage.DostSearching) {
-                    messages[idx] = current.copy(completedSites = completedCount)
+                    messages[idx] = current.copy(completedSites = completedCount, totalSites = totalCount)
                     adapter.notifyItemChanged(idx)
                 }
             }
 
             override fun onComplete(answer: SynthesizedAnswer?, failedSources: List<String>) {
-                setStatusReady()
                 val finalMessage: ChatMessage = if (answer != null) {
                     ChatMessage.DostWebAnswer(
                         id = searchingId,
-                        headerText = DostResponder.webAnswerHeader(style),
+                        headerText = "",
                         answerText = answer.answerText,
-                        checkedSourcesText = "Checked on: ${answer.matchedSources.joinToString(" • ")}",
-                        failedNote = DostResponder.webFailedNote(failedSources, style),
+                        checkedSourcesText = "Source: ${answer.matchedSources.joinToString(", ")}",
+                        failedNote = "",
                         disclaimerText = DostResponder.aiDisclaimer(style),
                         shareText = DostResponder.formatShareAnswerText(question, answer),
                         timestamp = currentTime()
@@ -495,7 +529,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     ChatMessage.DostText(
                         id = searchingId,
-                        text = DostResponder.webNoAnswerReply(style),
+                        text = DostResponder.noResultsReply(style),
                         timestamp = currentTime()
                     )
                 }
@@ -511,23 +545,11 @@ class MainActivity : AppCompatActivity() {
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
         activeSearchingBubbleId = searchingId
-        setStatusChecking()
-
-        val initialText = if (parsed.cleanedQuery.isNotBlank()) {
-            DostResponder.linkIntroReply(parsed.urlSourceSite, parsed.cleanedQuery, initialSites, style)
-        } else {
-            val fromSite = parsed.urlSourceSite?.displayName ?: "official site"
-            if (style == DostStyle.ENGLISH) {
-                "Got the $fromSite link! Extracting the product name and checking 5 stores live…"
-            } else {
-                "Oye, $fromSite ka link mil gaya! Product ka naam nikal ke baaki sites pe live check karta hoon…"
-            }
-        }
 
         appendMessage(
             ChatMessage.DostSearching(
                 id = searchingId,
-                text = initialText,
+                text = DostResponder.searchingReply(initialSites, showGame = showGame, style = style),
                 totalSites = initialSites.size,
                 completedSites = 0,
                 showMiniGame = showGame,
@@ -555,7 +577,6 @@ class MainActivity : AppCompatActivity() {
                             timestamp = currentTime()
                         )
                     )
-                    setStatusReady()
                     return
                 }
 
@@ -565,7 +586,7 @@ class MainActivity : AppCompatActivity() {
                     searchingId,
                     ChatMessage.DostSearching(
                         id = searchingId,
-                        text = DostResponder.linkIntroReply(sourceSite, effectiveQuery, targetSites, style),
+                        text = DostResponder.searchingReply(targetSites, showGame = showGame, style = style),
                         totalSites = targetSites.size,
                         completedSites = if (pageResult != null) 1 else 0,
                         showMiniGame = showGame,
@@ -589,7 +610,6 @@ class MainActivity : AppCompatActivity() {
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
         activeSearchingBubbleId = searchingId
-        setStatusChecking()
         appendMessage(
             ChatMessage.DostSearching(
                 id = searchingId,
@@ -635,7 +655,6 @@ class MainActivity : AppCompatActivity() {
                     results: List<ProductResult>,
                     failedSites: List<StoreSite>
                 ) {
-                    setStatusReady()
                     val resultMsg = ChatMessage.DostResults(
                         id = bubbleId,
                         summaryText = DostResponder.resultsSummary(results, style),
@@ -715,18 +734,6 @@ class MainActivity : AppCompatActivity() {
             putExtra(Intent.EXTRA_TEXT, text)
         }
         startActivity(Intent.createChooser(shareIntent, getString(R.string.share_answer)))
-    }
-
-    private fun setStatusReady() {
-        tvStatus.text = getString(R.string.status_ready)
-        statusDot.backgroundTintList =
-            ColorStateList.valueOf(ContextCompat.getColor(this, R.color.status_ready))
-    }
-
-    private fun setStatusChecking() {
-        tvStatus.text = getString(R.string.status_checking)
-        statusDot.backgroundTintList =
-            ColorStateList.valueOf(ContextCompat.getColor(this, R.color.status_checking))
     }
 
     private fun appendMessage(message: ChatMessage) {

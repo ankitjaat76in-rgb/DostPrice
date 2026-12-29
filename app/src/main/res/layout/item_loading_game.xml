@@ -4,10 +4,21 @@
     android:id="@+id/loadingGameCard"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="8dp"
+    android:layout_marginTop="4dp"
     android:orientation="vertical">
 
-    <!-- Compact rounded Deal Runner game container (~180dp height) -->
+    <!-- Compact single-line status above the game canvas -->
+    <TextView
+        android:id="@+id/tvLoadingStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:textColor="@color/text_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
+        tools:text="Checking..." />
+
+    <!-- Compact rounded Deal Runner game container (~176dp height) -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="176dp"
@@ -21,11 +32,11 @@
             android:layout_height="match_parent" />
     </FrameLayout>
 
-    <!-- Bright green clickable banner when all 5 sites finish loading -->
+    <!-- Bright green clickable banner when results finish -->
     <TextView
         android:id="@+id/btnViewReadyResults"
         android:layout_width="match_parent"
-        android:layout_height="42dp"
+        android:layout_height="40dp"
         android:layout_marginTop="8dp"
         android:background="@drawable/bg_btn_results_ready"
         android:clickable="true"

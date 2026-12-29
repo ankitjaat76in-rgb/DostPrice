@@ -29,74 +29,65 @@
         android:paddingEnd="13dp"
         android:paddingBottom="9dp">
 
-        <!-- Dost Intro Header -->
+        <!-- Optional header (hidden when empty so direct answer sits at the top) -->
         <TextView
             android:id="@+id/tvWebAnswerHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
             android:lineSpacingExtra="2dp"
             android:textColor="@color/text_primary"
-            android:textSize="14.5sp"
-            tools:text="Le bhai, kai jagah se check karne ke baad ye pakki jankari mili hai:" />
+            android:textSize="14sp"
+            android:visibility="gone"
+            tools:text="" />
 
-        <!-- Main Answer Card (#0D1117 rounded card with 1dp #30363D border) -->
-        <LinearLayout
+        <!-- Direct Factual Answer Box -->
+        <TextView
+            android:id="@+id/tvWebAnswerBody"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_price_card"
-            android:orientation="vertical"
-            android:padding="12dp">
+            android:lineSpacingExtra="3dp"
+            android:textColor="@color/text_white"
+            android:textSize="14.5sp"
+            tools:text="Narendra Modi is an Indian politician serving as the prime minister of India since 26 May 2014." />
 
-            <TextView
-                android:id="@+id/tvWebAnswerBody"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:lineSpacingExtra="3dp"
-                android:textColor="@color/text_white"
-                android:textSize="14sp"
-                tools:text="Narendra Modi is the Prime Minister of India, serving since May 2014." />
+        <!-- Source Badge -->
+        <TextView
+            android:id="@+id/tvCheckedSources"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="9dp"
+            android:background="@drawable/bg_source_pill"
+            android:paddingStart="9dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="3dp"
+            android:textColor="@color/badge_lowest_text"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            tools:text="Source: Wikipedia" />
 
-            <!-- Checked-on source pills -->
-            <TextView
-                android:id="@+id/tvCheckedSources"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="9dp"
-                android:background="@drawable/bg_source_pill"
-                android:paddingStart="9dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="4dp"
-                android:textColor="@color/badge_lowest_text"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                tools:text="Checked on: Wikipedia • DuckDuckGo • Bing" />
-        </LinearLayout>
-
-        <!-- Optional note if some source timed out -->
+        <!-- Optional note -->
         <TextView
             android:id="@+id/tvWebFailedNote"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:textColor="@color/text_secondary"
             android:textSize="11sp"
-            android:visibility="gone"
-            tools:text="Brave abhi load nahi hua yaar."
-            tools:visibility="visible" />
+            android:visibility="gone" />
 
-        <!-- Mandatory AI Accuracy Disclaimer -->
+        <!-- Short Disclaimer -->
         <TextView
             android:id="@+id/tvAiDisclaimer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="7dp"
             android:lineSpacingExtra="2dp"
             android:textColor="@color/text_secondary"
             android:textSize="11sp"
             android:textStyle="italic"
-            tools:text="⚠️ Note: Ye jankari internet ke alag-alag sources se live nikal kar AI logic se jodi gayi hai. Ek baar khud bhi check zaroor kar lein — AI se galti ho sakti hai." />
+            tools:text="Ye seedhi internet se aayi jankari hai — zaroorat ho to ek baar khud bhi check kar lein." />
 
         <!-- Footer: Share Answer Button + Timestamp -->
         <LinearLayout

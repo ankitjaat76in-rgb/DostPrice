@@ -4,14 +4,11 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * Warm, casual Hinglish (or Simple English) persona for AskAnything.
- * Handles welcome message, small talk detection, 5-site price replies,
- * 4-source general web answers with mandatory AI disclaimer, and deal/answer sharing.
+ * Clean, concise Hinglish / English responder for AskAnything.
+ * Zero chatty filler paragraphs — direct answers, compact price summaries, and clear source labels.
  */
 object DostResponder {
 
-    private var searchTemplateIndex = 0
-    private var resultTemplateIndex = 0
     private val inrFormatter: NumberFormat = NumberFormat.getIntegerInstance(Locale("en", "IN"))
 
     fun welcomeMessage(style: DostStyle = DostStyle.HINGLISH): String {
@@ -56,91 +53,54 @@ object DostResponder {
         val en = style == DostStyle.ENGLISH
         return when {
             cleaned in greetings || cleaned.startsWith("kaise ho") || cleaned.startsWith("kya haal") ->
-                if (en) "Doing great! Ask any question or send a product name/link to compare prices."
-                else "Arre bhai, badhiya! Koi sawal puchna hai ya kisi product ka rate dekhna hai? Bata!"
+                if (en) "Hey! What would you like to ask or check today?"
+                else "Badhiya! Kya puchna hai ya kis cheez ka rate check karna hai?"
             cleaned in thanks || cleaned.contains("shukriya") || cleaned.contains("thank you") || cleaned == "thanks" ->
-                if (en) "Anytime! Ask whenever you need quick answers or live deals."
-                else "Arre koi baat nahi bhai! Apna hi kaam hai. Aur kuch puchna ho to bol."
+                if (en) "You're welcome!"
+                else "Koi baat nahi!"
             cleaned in okCool ->
-                if (en) "Sounds good! Message me anytime."
-                else "Sahi hai! Jab bhi kuch puchna ya check karna ho, message daal dena."
+                if (en) "Got it."
+                else "Theek hai!"
             cleaned in byes ->
-                if (en) "See you later! Drop back anytime."
-                else "Chal bhai, milte hain! Jab bhi zaroorat ho yaad kar lena."
+                if (en) "See you later!"
+                else "Bye!"
             else -> null
         }
     }
 
     fun searchingReply(
-        sites: List<StoreSite>,
+        sites: List<StoreSite> = emptyList(),
         showGame: Boolean = false,
         style: DostStyle = DostStyle.HINGLISH
     ): String {
-        val siteList = formatNameList(sites.map { it.displayName })
-        if (style == DostStyle.ENGLISH) {
-            val suffix = if (showGame) " Play Deal Runner below while I check!" else ""
-            return "Checking live prices, reviews & return policies across $siteList…$suffix"
-        }
-        val templates = if (showGame) {
-            listOf(
-                "Ruk bhai, $siteList pe live rate, reviews aur return policy check kar raha hoon… tab tak ye khel le! (Tap to Jump)",
-                "Ek second de yaar, 5 sites khol ke asli rate nikal raha hoon… tab tak Deal Runner me high score bana!"
-            )
-        } else {
-            listOf(
-                "Ruk bhai, $siteList pe live rate, reviews aur return policy check kar raha hoon…",
-                "Ek second de yaar, saari sites khol ke asli rate aur reviews nikal raha hoon…"
-            )
-        }
-        val reply = templates[searchTemplateIndex % templates.size]
-        searchTemplateIndex++
-        return reply
+        return "Checking live prices..."
     }
 
     fun webSearchingReply(
         showGame: Boolean = false,
         style: DostStyle = DostStyle.HINGLISH
     ): String {
-        return if (style == DostStyle.ENGLISH) {
-            val suffix = if (showGame) " Play Deal Runner while I cross-check!" else ""
-            "Checking 4 independent web sources to confirm the answer…$suffix"
-        } else {
-            val suffix = if (showGame) " tab tak Deal Runner khel le! (Tap to Jump)" else ""
-            "Ruk bhai, internet pe 4 alag-alag jagah se check karke confirm kar raha hoon…$suffix"
-        }
+        return "Checking..."
     }
 
     fun webAnswerHeader(style: DostStyle = DostStyle.HINGLISH): String {
-        return if (style == DostStyle.ENGLISH) {
-            "Cross-checked across multiple web sources — here's what I found:"
-        } else {
-            "Le bhai, kai jagah se check karne ke baad ye pakki jankari mili hai:"
-        }
+        // No filler intro — direct factual answer renders immediately at the top.
+        return ""
     }
 
     fun webNoAnswerReply(style: DostStyle = DostStyle.HINGLISH): String {
-        return if (style == DostStyle.ENGLISH) {
-            "Couldn't get a reliable answer right now — try rephrasing your question or check your connection."
-        } else {
-            "Arre yaar, abhi internet se pakka jawab nikal nahi paaya. Thoda alag tareeke se puch ya network check kar le!"
-        }
+        return noResultsReply(style)
     }
 
     fun webFailedNote(failedSources: List<String>, style: DostStyle = DostStyle.HINGLISH): String {
-        if (failedSources.isEmpty()) return ""
-        val list = formatNameList(failedSources)
-        return if (style == DostStyle.ENGLISH) {
-            "$list timed out right now."
-        } else {
-            "$list abhi load nahi hua yaar, network slow lag raha hai."
-        }
+        return ""
     }
 
     fun aiDisclaimer(style: DostStyle = DostStyle.HINGLISH): String {
         return if (style == DostStyle.ENGLISH) {
-            "\u26A0\uFE0F Note: This answer was combined live from multiple web sources using on-device logic. Please double-check important facts — AI can make mistakes."
+            "Direct information fetched from the internet — please double-check if needed."
         } else {
-            "\u26A0\uFE0F Note: Ye jankari internet ke alag-alag sources se live nikal kar AI logic se jodi gayi hai. Ek baar khud bhi check zaroor kar lein — AI se galti ho sakti hai."
+            "Ye seedhi internet se aayi jankari hai — zaroorat ho to ek baar khud bhi check kar lein."
         }
     }
 
@@ -150,14 +110,7 @@ object DostResponder {
         sites: List<StoreSite>,
         style: DostStyle = DostStyle.HINGLISH
     ): String {
-        val cleanTitle = productTitle.take(56)
-        return if (style == DostStyle.ENGLISH) {
-            val from = sourceSite?.displayName?.let { "from $it" } ?: ""
-            "Got your link $from! Checking live prices and reviews for **$cleanTitle** across ${sites.size} stores…"
-        } else {
-            val fromText = sourceSite?.displayName?.let { "$it se" } ?: "ek"
-            "Oye, $fromText link bheja tune! Is **$cleanTitle** ka live price aur reviews baaki ${sites.size} sites pe bhi check kar raha hoon…"
-        }
+        return "Checking live prices..."
     }
 
     fun resultsSummary(
@@ -165,46 +118,8 @@ object DostResponder {
         style: DostStyle = DostStyle.HINGLISH
     ): String {
         if (results.isEmpty()) return noResultsReply(style)
-
-        val sorted = results.sortedBy { it.priceInr }
-        val lowest = sorted.first()
-        val highest = sorted.last()
-        val savings = highest.priceInr - lowest.priceInr
-        val topBankOffer = results.firstOrNull { it.bankOfferHint.isNotBlank() }?.bankOfferHint.orEmpty()
-        val bankNote = if (topBankOffer.isNotBlank()) {
-            if (style == DostStyle.ENGLISH) " Top offer: **$topBankOffer**."
-            else " Offer alert: **$topBankOffer**!"
-        } else {
-            ""
-        }
-
-        return if (style == DostStyle.ENGLISH) {
-            when {
-                sorted.size == 1 ->
-                    "Found a live listing on **${lowest.site.displayName}** at ${lowest.priceFormatted}.$bankNote Tap below to open the official store:"
-                savings < 100 ->
-                    "Prices are nearly identical everywhere — **${lowest.site.displayName}** is slightly cheaper at ${lowest.priceFormatted}.$bankNote"
-                else ->
-                    "Best live price is on **${lowest.site.displayName}** at ${lowest.priceFormatted} — saving **${formatInr(savings)}** vs ${highest.site.displayName}!$bankNote"
-            }
-        } else {
-            when {
-                sorted.size == 1 ->
-                    "Le bhai, abhi sirf **${lowest.site.displayName}** pe live price mila hai (${lowest.priceFormatted}).$bankNote Niche tap karke seedha official link khol le:"
-                savings < 100 ->
-                    "Sab jagah lagbhag same hi rate chal raha hai bhai, bas **${lowest.site.displayName}** thoda sasta hai (${lowest.priceFormatted}).$bankNote"
-                else -> {
-                    val savingsStr = formatInr(savings)
-                    val templates = listOf(
-                        "Le bhai, dekh liya! Abhi sabse sasta **${lowest.site.displayName}** pe mil raha hai (sirf ${lowest.priceFormatted}). ${highest.site.displayName} se seedha **$savingsStr** bach rahe hain!$bankNote",
-                        "Ye raha live hisaab-kitaab yaar. Sabse sahi deal **${lowest.site.displayName}** pe chal rahi hai ${lowest.priceFormatted} ki.$bankNote Niche tap karke seedha khol le:"
-                    )
-                    val reply = templates[resultTemplateIndex % templates.size]
-                    resultTemplateIndex++
-                    reply
-                }
-            }
-        }
+        val lowest = results.minByOrNull { it.priceInr } ?: return noResultsReply(style)
+        return "Lowest: **${lowest.site.displayName}** (${lowest.priceFormatted})"
     }
 
     fun buildAdvisorNote(
@@ -228,34 +143,30 @@ object DostResponder {
     ): String {
         if (failedSites.isEmpty()) return ""
         val names = formatNameList(failedSites.map { it.displayName })
-        return if (style == DostStyle.ENGLISH) {
-            "$names didn't load right now — network looks slow or the store is busy."
-        } else {
-            "$names abhi load nahi hua yaar, network slow lag raha hai."
-        }
+        return "Unavailable: $names"
     }
 
     fun noResultsReply(style: DostStyle = DostStyle.HINGLISH): String {
         return if (style == DostStyle.ENGLISH) {
-            "Couldn't find an exact match. Try typing a clearer product name or full model number."
+            "No results found. Try a different name."
         } else {
-            "Arre yaar, is naam se kuch sahi sa mila nahi. Thoda clear naam ya poora model likh ke bhej na."
+            "Koi result nahi mila. Thoda alag naam try karein."
         }
     }
 
     fun linkExtractionFailedReply(style: DostStyle = DostStyle.HINGLISH): String {
         return if (style == DostStyle.ENGLISH) {
-            "Couldn't read the product name from that link. Try sending the link along with the product name!"
+            "Could not read product name from link. Please type the product name."
         } else {
-            "Arre bhai, is link se product ka naam nikal nahi paaya. Link ke saath product ka naam bhi likh ke bhej de na!"
+            "Link se product ka naam nahi mila. Product ka naam likh kar try karein."
         }
     }
 
     fun unsupportedLinkReply(style: DostStyle = DostStyle.HINGLISH): String {
         return if (style == DostStyle.ENGLISH) {
-            "For safety, only official store links are supported (Amazon, Flipkart, Myntra, Ajio, Meesho, Croma, Reliance Digital, Vijay Sales)."
+            "Only official store links are supported (Amazon, Flipkart, Myntra, Ajio, Meesho, Croma, Reliance Digital, Vijay Sales)."
         } else {
-            "Ye link official Indian shopping site ka nahi laga yaar (Amazon, Flipkart, Myntra, Ajio, Meesho, Croma, Reliance Digital, Vijay Sales). Direct product naam ya genuine link bhej!"
+            "Sirf official store links supported hain (Amazon, Flipkart, Myntra, Ajio, Meesho, Croma, Reliance Digital, Vijay Sales)."
         }
     }
 
@@ -268,9 +179,9 @@ object DostResponder {
         val sorted = results.sortedBy { it.priceInr }
         val best = sorted.first()
         val sb = StringBuilder()
-        sb.appendLine("AskAnything Live Deal \uD83D\uDD25")
+        sb.appendLine("AskAnything Live Deal")
         sb.appendLine("Product: ${best.title}")
-        sb.appendLine("Best Price: ${best.priceFormatted} on ${best.site.displayName}")
+        sb.appendLine("Lowest: ${best.site.displayName} (${best.priceFormatted})")
         if (best.bankOfferHint.isNotBlank()) {
             sb.appendLine("Bank Offer: ${best.bankOfferHint}")
         }
@@ -298,18 +209,13 @@ object DostResponder {
             appendLine()
             appendLine(answer.answerText)
             appendLine()
-            appendLine("Checked on: ${answer.matchedSources.joinToString(" • ")}")
+            appendLine("Source: ${answer.matchedSources.joinToString(", ")}")
             appendLine()
             append("Checked via AskAnything")
         }.trim()
     }
 
     private fun formatNameList(names: List<String>): String {
-        return when (names.size) {
-            0 -> ""
-            1 -> names[0]
-            2 -> "${names[0]} aur ${names[1]}"
-            else -> "${names.dropLast(1).joinToString(", ")} aur ${names.last()}"
-        }
+        return names.joinToString(", ")
     }
 }

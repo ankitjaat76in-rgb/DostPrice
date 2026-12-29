@@ -167,7 +167,12 @@ class ChatAdapter(
         private val tvTime: TextView = itemView.findViewById(R.id.tvWebAnswerTime)
 
         fun bind(msg: ChatMessage.DostWebAnswer, onShareClick: (String) -> Unit) {
-            tvHeader.text = msg.headerText
+            if (msg.headerText.isNotBlank()) {
+                tvHeader.visibility = View.VISIBLE
+                tvHeader.text = msg.headerText
+            } else {
+                tvHeader.visibility = View.GONE
+            }
             tvBody.text = msg.answerText
             tvSources.text = msg.checkedSourcesText
             tvDisclaimer.text = msg.disclaimerText
@@ -215,6 +220,7 @@ class ChatAdapter(
         private val tvSearchProgress: TextView = itemView.findViewById(R.id.tvSearchProgress)
         private val tvMessage: TextView = itemView.findViewById(R.id.tvDostMessage)
         private val loadingGameContainer: View = itemView.findViewById(R.id.includedLoadingGame)
+        private val tvLoadingStatus: TextView = loadingGameContainer.findViewById(R.id.tvLoadingStatus)
         private val dealRunnerView: DealRunnerView = loadingGameContainer.findViewById(R.id.dealRunnerView)
         private val btnViewReadyResults: TextView = loadingGameContainer.findViewById(R.id.btnViewReadyResults)
         private val priceCardsContainer: LinearLayout = itemView.findViewById(R.id.priceCardsContainer)
@@ -236,6 +242,7 @@ class ChatAdapter(
             tvFailedNote.visibility = View.GONE
             btnShareDeal.visibility = View.GONE
             tvTypingFooter.visibility = View.GONE
+            tvMessage.visibility = View.VISIBLE
 
             tvMessage.text = renderBoldMarkdown(msg.text)
             tvTime.text = msg.timestamp
@@ -254,9 +261,8 @@ class ChatAdapter(
             btnShareDeal.visibility = View.GONE
 
             typingContainer.visibility = View.VISIBLE
-            tvTypingFooter.visibility = if (msg.resultsReady) View.GONE else View.VISIBLE
+            tvTypingFooter.visibility = View.GONE
             tvSearchProgress.text = "${msg.completedSites}/${msg.totalSites} ${msg.progressUnit} checked"
-            tvMessage.text = renderBoldMarkdown(msg.text)
             tvTime.text = msg.timestamp
 
             if (msg.resultsReady) {
@@ -266,7 +272,9 @@ class ChatAdapter(
             }
 
             if (msg.showMiniGame) {
+                tvMessage.visibility = View.GONE
                 loadingGameContainer.visibility = View.VISIBLE
+                tvLoadingStatus.text = msg.text
                 dealRunnerView.setBestScore(savedStorage.dealRunnerBestScore)
                 dealRunnerView.scoreListener = object : DealRunnerView.ScoreListener {
                     override fun onNewBestScore(bestScore: Int) {
@@ -294,6 +302,8 @@ class ChatAdapter(
             } else {
                 dealRunnerView.pauseGame()
                 loadingGameContainer.visibility = View.GONE
+                tvMessage.visibility = View.VISIBLE
+                tvMessage.text = renderBoldMarkdown(msg.text)
             }
         }
 
@@ -308,6 +318,7 @@ class ChatAdapter(
             typingContainer.visibility = View.GONE
             loadingGameContainer.visibility = View.GONE
             tvTypingFooter.visibility = View.GONE
+            tvMessage.visibility = View.VISIBLE
 
             tvMessage.text = renderBoldMarkdown(msg.summaryText)
             tvTime.text = msg.timestamp

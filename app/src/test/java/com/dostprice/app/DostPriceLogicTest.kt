@@ -23,29 +23,16 @@ class DostPriceLogicTest {
     }
 
     @Test
-    fun answerSynthesizer_prefersMultiSourceConsensusAndStripsCitations() {
-        val snippets = listOf(
-            WebSourceSnippet(
-                "Wikipedia",
-                "Narendra Modi[1] is an Indian politician serving as the Prime Minister of India since 26 May 2014.[2] He is a member of Parliament."
-            ),
-            WebSourceSnippet(
-                "DuckDuckGo",
-                "Narendra Modi is the current Prime Minister of India, in office since May 2014."
-            ),
-            WebSourceSnippet(
-                "Bing",
-                "Random unrelated banner text about cookies and login here."
-            )
+    fun answerSynthesizer_returnsDirectExactSnippetWithoutMixing() {
+        val raw = "Narendra Modi[1] is an Indian politician serving as the prime minister of India since 26 May 2014.[2] He is a member of Parliament."
+        val direct = AnswerSynthesizer.formatDirectAnswer("Wikipedia", raw)
+        assertNotNull(direct)
+        assertEquals(
+            "Narendra Modi is an Indian politician serving as the prime minister of India since 26 May 2014. He is a member of Parliament.",
+            direct!!.answerText
         )
-        val synthesized = AnswerSynthesizer.synthesize("India ka PM kaun hai?", snippets)
-        assertNotNull(synthesized)
-        assertTrue(synthesized!!.answerText.contains("Narendra Modi"))
-        assertTrue(synthesized.answerText.contains("Prime Minister"))
-        assertFalse(synthesized.answerText.contains("[1]"))
-        assertTrue(synthesized.consensusCount >= 2)
-        assertTrue(synthesized.matchedSources.contains("Wikipedia"))
-        assertTrue(synthesized.matchedSources.contains("DuckDuckGo"))
+        assertFalse(direct.answerText.contains("[1]"))
+        assertEquals(listOf("Wikipedia"), direct.matchedSources)
     }
 
     @Test
@@ -118,10 +105,21 @@ class DostPriceLogicTest {
     }
 
     @Test
-    fun dostResponder_askAnythingBrandingAndDisclaimer() {
-        assertTrue(DostResponder.welcomeMessage().contains("Kuch bhi puch le"))
-        assertTrue(DostResponder.aiDisclaimer().contains("AI se galti ho sakti hai"))
+    fun dostResponder_cleanConciseCopyWithoutFiller() {
+        assertEquals("Checking live prices...", DostResponder.searchingReply())
+        assertEquals("Checking...", DostResponder.webSearchingReply())
+        assertEquals("", DostResponder.webAnswerHeader())
+        assertEquals(
+            "Ye seedhi internet se aayi jankari hai — zaroorat ho to ek baar khud bhi check kar lein.",
+            DostResponder.aiDisclaimer()
+        )
+        assertEquals(
+            "Koi result nahi mila. Thoda alag naam try karein.",
+            DostResponder.noResultsReply()
+        )
+
         val p1 = ProductResult(StoreSite.FLIPKART, "Mi TV", 21899, "₹21,899", "https://www.flipkart.com/p/1", isLowest = true)
+        assertEquals("Lowest: **Flipkart** (₹21,899)", DostResponder.resultsSummary(listOf(p1)))
         val share = DostResponder.formatShareDealText("Mi TV", listOf(p1))
         assertTrue(share.contains("Checked via AskAnything"))
     }
