@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Full OLED Dark Mode Palette -->
+    <color name="bg_app">#0D1117</color>
+    <color name="bg_surface">#161B22</color>
+    <color name="bg_input">#0D1117</color>
+    <color name="border_subtle">#30363D</color>
+
+    <!-- Chat Bubbles -->
+    <color name="bubble_user">#1F6FEB</color>
+    <color name="bubble_user_link_card">#1756B8</color>
+    <color name="bubble_dost">#21262D</color>
+    <color name="bubble_dost_border">#2B313A</color>
+
+    <!-- Price Card -->
+    <color name="card_bg">#0D1117</color>
+    <color name="card_border">#30363D</color>
+    <color name="card_border_lowest">#238636</color>
+    <color name="card_bg_lowest">#0F1A14</color>
+
+    <!-- Typography -->
+    <color name="text_primary">#E6EDF3</color>
+    <color name="text_secondary">#8B949E</color>
+    <color name="text_white">#FFFFFF</color>
+    <color name="text_user_meta">#C9E1FF</color>
+
+    <!-- Status & Badges -->
+    <color name="badge_lowest_bg">#238636</color>
+    <color name="badge_lowest_soft">#163621</color>
+    <color name="badge_lowest_text">#56D364</color>
+    <color name="status_ready">#3FB950</color>
+    <color name="status_checking">#D29922</color>
+
+    <!-- Review Verdict Badges -->
+    <color name="verdict_must_buy_bg">#1B3D24</color>
+    <color name="verdict_must_buy_border">#238636</color>
+    <color name="verdict_must_buy_text">#56D364</color>
+
+    <color name="verdict_decent_bg">#3B2E12</color>
+    <color name="verdict_decent_border">#9E6A03</color>
+    <color name="verdict_decent_text">#E3B341</color>
+
+    <color name="verdict_avoid_bg">#3D1B1C</color>
+    <color name="verdict_avoid_border">#DA3633</color>
+    <color name="verdict_avoid_text">#F85149</color>
+
+    <!-- Buttons -->
+    <color name="btn_buy_bg">#21262D</color>
+    <color name="btn_buy_border">#30363D</color>
+    <color name="btn_buy_now_bg">#238636</color>
+    <color name="btn_buy_now_border">#2EA043</color>
+    <color name="btn_share_bg">#161B22</color>
+    <color name="btn_send_bg">#1F6FEB</color>
+
+    <!-- Brand Accents -->
+    <color name="store_flipkart_bg">#FFE500</color>
+    <color name="store_amazon_bg">#FFFFFF</color>
+    <color name="store_croma_bg">#00A89E</color>
+    <color name="store_reliance_bg">#E42529</color>
+    <color name="store_vijaysales_bg">#14181F</color>
+    <color name="store_myntra_bg">#FF3F6C</color>
+    <color name="store_ajio_bg">#2C4152</color>
+    <color name="store_meesho_bg">#9F2089</color>
+
+    <!-- Launcher Icon -->
+    <color name="ic_launcher_bg">#0D1117</color>
+</resources>

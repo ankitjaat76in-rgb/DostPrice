@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dost Price</string>
+    <string name="status_ready">Live check ready</string>
+    <string name="status_checking">Checking live rates…</string>
+    <string name="clear_chat">Clear Chat</string>
+    <string name="input_hint">Product ka naam ya link daalo…</string>
+    <string name="share_this_deal">Share this Deal</string>
+    <string name="buy_now">Buy Now</string>
+    <string name="buy">Buy</string>
+    <string name="lowest_badge">Sabse sasta!</string>
+    <string name="typing_label">Typing…</string>
+    <string name="today_label">TODAY</string>
+    <string name="voice_prompt">Bolo bhai, kya product check karna hai?</string>
+    <string name="voice_unavailable">Voice search is phone pe available nahi hai yaar.</string>
+    <string name="browser_unavailable">Koi browser app nahi mila link kholne ke liye.</string>
+    <string name="invalid_link_blocked">Ye link official shopping site ka nahi laga, safety ke liye block kar diya!</string>
+    <string name="cd_send">Send message</string>
+    <string name="cd_mic">Voice search</string>
+    <string name="cd_clear">Clear chat</string>
+</resources>
