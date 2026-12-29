@@ -125,4 +125,15 @@ class DostPriceLogicTest {
         val share = DostResponder.formatShareDealText("Mi TV", listOf(p1))
         assertTrue(share.contains("Checked via AskAnything"))
     }
+
+    @Test
+    fun hashtagFeatureChips_allTwelveConfiguredWithExpectedModes() {
+        assertEquals(12, HashtagFeature.entries.size)
+        assertEquals(QueryMode.SHOPPING, HashtagFeature.PRICE_TRACKER.forcedMode)
+        assertEquals(QueryMode.SHOPPING, HashtagFeature.SASTA_OFFER.forcedMode)
+        assertEquals(QueryMode.WEB_QUESTION, HashtagFeature.TODAY_NEWS.forcedMode)
+        assertEquals(QueryMode.WEB_QUESTION, HashtagFeature.LIVE_CRICKET.forcedMode)
+        assertEquals(QueryMode.WEB_QUESTION, HashtagFeature.TECH_UPDATES.forcedMode)
+        assertTrue(HashtagFeature.ASK_ANYTHING.focusInputOnly)
+    }
 }

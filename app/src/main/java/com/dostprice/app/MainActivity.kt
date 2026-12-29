@@ -2,6 +2,7 @@ package com.dostprice.app
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
@@ -11,6 +12,7 @@ import android.os.Looper
 import android.speech.RecognizerIntent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -33,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * AskAnything — Zero-server, OLED Dark Mode Android assistant.
+ * - Welcome card with 12 clickable #hashtag feature chips (shown on launch & + New Chat)
  * - Mode A: Casual small talk (Hinglish or Simple English)
  * - Mode B: 5-site live e-commerce price, review & return-policy checker
  * - Mode C: 4-source live general web answerer with cross-check & AI accuracy disclaimer
@@ -196,6 +199,9 @@ class MainActivity : AppCompatActivity() {
             },
             onQuickChipClick = { chipText ->
                 handleUserInput(chipText, isVoice = false)
+            },
+            onHashtagChipClick = { feature ->
+                handleHashtagClick(feature)
             }
         )
 
@@ -205,12 +211,27 @@ class MainActivity : AppCompatActivity() {
         chatRecyclerView.adapter = adapter
     }
 
+    private fun handleHashtagClick(feature: HashtagFeature) {
+        if (feature.focusInputOnly) {
+            etMessage.hint = "Kuch bhi puch le bhai..."
+            etMessage.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(etMessage, InputMethodManager.SHOW_IMPLICIT)
+            return
+        }
+        handleUserInput(
+            rawText = feature.promptQuery,
+            isVoice = false,
+            forcedMode = feature.forcedMode
+        )
+    }
+
     private fun setupSavedTab() {
         savedAdapter = SavedDealsAdapter(
             deals = mutableListOf(),
             onCheckLiveClick = { deal ->
                 switchToTab(AppTab.HOME)
-                handleUserInput(deal.queryHint, isVoice = false)
+                handleUserInput(deal.queryHint, isVoice = false, forcedMode = QueryMode.SHOPPING)
             },
             onOpenLinkClick = { deal ->
                 openGenuineProductUrl(deal.productUrl)
@@ -315,15 +336,15 @@ class MainActivity : AppCompatActivity() {
         pendingReadyMessages.clear()
         gameInteractedForBubble.clear()
         activeSearchingBubbleId = null
+        etMessage.hint = getString(R.string.input_hint)
         messages.add(ChatMessage.DateHeader(nextId(), getString(R.string.today_label)))
         messages.add(
-            ChatMessage.DostText(
-                nextId(),
-                DostResponder.welcomeMessage(savedStorage.dostStyle),
-                currentTime()
+            ChatMessage.WelcomeCard(
+                id = nextId(),
+                text = DostResponder.welcomeMessage(savedStorage.dostStyle),
+                timestamp = currentTime()
             )
         )
-        messages.add(ChatMessage.QuickChips(nextId()))
         adapter.notifyDataSetChanged()
         setStatusReady()
     }
@@ -339,6 +360,7 @@ class MainActivity : AppCompatActivity() {
         val text = etMessage.text.toString().trim()
         if (text.isEmpty()) return
         etMessage.text.clear()
+        etMessage.hint = getString(R.string.input_hint)
         handleUserInput(text, isVoice = false)
     }
 
@@ -365,21 +387,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun removeQuickChipsIfPresent() {
-        val chipIdx = messages.indexOfFirst { it is ChatMessage.QuickChips }
-        if (chipIdx != -1) {
-            messages.removeAt(chipIdx)
-            adapter.notifyItemRemoved(chipIdx)
-        }
-    }
-
-    private fun handleUserInput(rawText: String, isVoice: Boolean) {
+    private fun handleUserInput(
+        rawText: String,
+        isVoice: Boolean,
+        forcedMode: QueryMode? = null
+    ) {
         val style = savedStorage.dostStyle
         val anyUrl = QueryParser.extractFirstUrl(rawText)
         val parsed = QueryParser.parse(rawText)
-
-        // Hide starter suggestion chips once the user starts chatting
-        removeQuickChipsIfPresent()
+        val effectiveMode = forcedMode ?: parsed.mode
 
         appendMessage(
             ChatMessage.UserText(
@@ -401,8 +417,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Route via Dual-Mode Query Router
-        when (parsed.mode) {
+        when (effectiveMode) {
             QueryMode.SMALL_TALK -> {
                 val reply = DostResponder.detectSmallTalkReply(rawText, style)
                     ?: DostResponder.welcomeMessage(style)

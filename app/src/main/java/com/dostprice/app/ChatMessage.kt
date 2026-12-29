@@ -116,6 +116,30 @@ enum class ReviewVerdict(val badgeLabel: String, val englishLabel: String) {
     UNKNOWN("", "")
 }
 
+/**
+ * The 12 clickable Hashtag feature chips displayed in the AskAnything Welcome Card.
+ */
+enum class HashtagFeature(
+    val label: String,
+    val promptQuery: String,
+    val forcedMode: QueryMode?,
+    val isGreenAccent: Boolean,
+    val focusInputOnly: Boolean = false
+) {
+    PRICE_TRACKER("#PriceTracker", "Best smartphone deals price check", QueryMode.SHOPPING, isGreenAccent = true),
+    TODAY_NEWS("#TodayNews", "today top news India", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    TRENDING_MOVIE("#TrendingMovie", "trending movies in India right now", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    LIVE_CRICKET("#LiveCricket", "live cricket score today", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    WEATHER_NOW("#WeatherNow", "weather today Jaipur India", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    GOLD_SILVER_RATE("#GoldSilverRate", "gold silver rate today India", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    PETROL_DIESEL("#PetrolDiesel", "petrol diesel price today India", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    SASTA_OFFER("#SastaOffer", "best discount electronics under 2000", QueryMode.SHOPPING, isGreenAccent = true),
+    TECH_UPDATES("#TechUpdates", "latest smartphone launch India 2026", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    GOVT_JOBS("#GovtJobs", "latest government jobs vacancy India", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    STOCK_CRYPTO("#StockCrypto", "Nifty Sensex live today", QueryMode.WEB_QUESTION, isGreenAccent = false),
+    ASK_ANYTHING("#AskAnything", "", null, isGreenAccent = true, focusInputOnly = true)
+}
+
 data class ProductReview(
     val rating: Double?,
     val ratingText: String,
@@ -150,6 +174,12 @@ sealed class ChatMessage {
     data class DateHeader(
         override val id: Long,
         val label: String
+    ) : ChatMessage()
+
+    data class WelcomeCard(
+        override val id: Long,
+        val text: String,
+        val timestamp: String
     ) : ChatMessage()
 
     data class QuickChips(
