@@ -3,6 +3,7 @@ package com.dostprice.app
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -25,19 +26,24 @@ class ChatAdapter(
     private val onShareDealClick: (String) -> Unit,
     private val onToggleSaveClick: (ProductResult, String) -> Unit,
     private val onViewReadyResultsClick: (Long) -> Unit,
-    private val onGameInteracted: () -> Unit
+    private val onGameInteracted: () -> Unit,
+    private val onQuickChipClick: (String) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
         private const val TYPE_DATE = 0
         private const val TYPE_USER = 1
         private const val TYPE_DOST = 2
+        private const val TYPE_WEB_ANSWER = 3
+        private const val TYPE_QUICK_CHIPS = 4
     }
 
     override fun getItemViewType(position: Int): Int {
         return when (items[position]) {
             is ChatMessage.DateHeader -> TYPE_DATE
+            is ChatMessage.QuickChips -> TYPE_QUICK_CHIPS
             is ChatMessage.UserText -> TYPE_USER
+            is ChatMessage.DostWebAnswer -> TYPE_WEB_ANSWER
             is ChatMessage.DostText,
             is ChatMessage.DostSearching,
             is ChatMessage.DostResults -> TYPE_DOST
@@ -48,7 +54,9 @@ class ChatAdapter(
         val inflater = LayoutInflater.from(parent.context)
         return when (viewType) {
             TYPE_DATE -> DateViewHolder(inflater.inflate(R.layout.item_date_chip, parent, false))
+            TYPE_QUICK_CHIPS -> QuickChipsViewHolder(inflater.inflate(R.layout.item_quick_chips, parent, false))
             TYPE_USER -> UserViewHolder(inflater.inflate(R.layout.item_message_user, parent, false))
+            TYPE_WEB_ANSWER -> WebAnswerViewHolder(inflater.inflate(R.layout.item_message_web_answer, parent, false))
             else -> DostViewHolder(inflater.inflate(R.layout.item_message_dost, parent, false))
         }
     }
@@ -58,7 +66,9 @@ class ChatAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (val msg = items[position]) {
             is ChatMessage.DateHeader -> (holder as DateViewHolder).bind(msg)
+            is ChatMessage.QuickChips -> (holder as QuickChipsViewHolder).bind(onQuickChipClick)
             is ChatMessage.UserText -> (holder as UserViewHolder).bind(msg)
+            is ChatMessage.DostWebAnswer -> (holder as WebAnswerViewHolder).bind(msg, onShareDealClick)
             is ChatMessage.DostText -> (holder as DostViewHolder).bindText(msg)
             is ChatMessage.DostSearching -> (holder as DostViewHolder).bindSearching(
                 msg, savedStorage, onViewReadyResultsClick, onGameInteracted
@@ -80,6 +90,46 @@ class ChatAdapter(
         private val tvDatePill: TextView = itemView.findViewById(R.id.tvDatePill)
         fun bind(msg: ChatMessage.DateHeader) {
             tvDatePill.text = msg.label
+        }
+    }
+
+    private class QuickChipsViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val chipIphone: TextView = itemView.findViewById(R.id.chipIphone)
+        private val chipPm: TextView = itemView.findViewById(R.id.chipPm)
+        private val chipShoes: TextView = itemView.findViewById(R.id.chipShoes)
+
+        fun bind(onQuickChipClick: (String) -> Unit) {
+            val ctx = itemView.context
+            chipIphone.setOnClickListener { onQuickChipClick(ctx.getString(R.string.chip_iphone)) }
+            chipPm.setOnClickListener { onQuickChipClick(ctx.getString(R.string.chip_pm)) }
+            chipShoes.setOnClickListener { onQuickChipClick(ctx.getString(R.string.chip_shoes)) }
+        }
+    }
+
+    private class WebAnswerViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val tvHeader: TextView = itemView.findViewById(R.id.tvWebAnswerHeader)
+        private val tvBody: TextView = itemView.findViewById(R.id.tvWebAnswerBody)
+        private val tvSources: TextView = itemView.findViewById(R.id.tvCheckedSources)
+        private val tvFailedNote: TextView = itemView.findViewById(R.id.tvWebFailedNote)
+        private val tvDisclaimer: TextView = itemView.findViewById(R.id.tvAiDisclaimer)
+        private val btnShare: LinearLayout = itemView.findViewById(R.id.btnShareWebAnswer)
+        private val tvTime: TextView = itemView.findViewById(R.id.tvWebAnswerTime)
+
+        fun bind(msg: ChatMessage.DostWebAnswer, onShareClick: (String) -> Unit) {
+            tvHeader.text = msg.headerText
+            tvBody.text = msg.answerText
+            tvSources.text = msg.checkedSourcesText
+            tvDisclaimer.text = msg.disclaimerText
+            tvTime.text = msg.timestamp
+
+            if (msg.failedNote.isNotBlank()) {
+                tvFailedNote.visibility = View.VISIBLE
+                tvFailedNote.text = msg.failedNote
+            } else {
+                tvFailedNote.visibility = View.GONE
+            }
+
+            btnShare.setOnClickListener { onShareClick(msg.shareText) }
         }
     }
 
@@ -154,7 +204,7 @@ class ChatAdapter(
 
             typingContainer.visibility = View.VISIBLE
             tvTypingFooter.visibility = if (msg.resultsReady) View.GONE else View.VISIBLE
-            tvSearchProgress.text = "${msg.completedSites}/${msg.totalSites} sites checked"
+            tvSearchProgress.text = "${msg.completedSites}/${msg.totalSites} ${msg.progressUnit} checked"
             tvMessage.text = renderBoldMarkdown(msg.text)
             tvTime.text = msg.timestamp
 
@@ -290,7 +340,6 @@ class ChatAdapter(
                 if (result.isLowest) R.drawable.bg_price_card_lowest else R.drawable.bg_price_card
             )
 
-            // Store icon badge
             val badgeBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 7f * ctx.resources.displayMetrics.density
@@ -307,12 +356,11 @@ class ChatAdapter(
             tvPrice.text = result.priceFormatted
             tvProductTitle.text = result.title
 
-            // Bookmark icon state
             fun renderBookmark(isSaved: Boolean) {
                 btnBookmark.setImageResource(
                     if (isSaved) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
                 )
-                btnBookmark.imageTintList = android.content.res.ColorStateList.valueOf(
+                btnBookmark.imageTintList = ColorStateList.valueOf(
                     ContextCompat.getColor(
                         ctx,
                         if (isSaved) R.color.bubble_user else R.color.text_secondary
@@ -325,7 +373,6 @@ class ChatAdapter(
                 renderBookmark(savedStorage.isSaved(result.productUrl))
             }
 
-            // Bank Offer / Coupon hint
             if (result.bankOfferHint.isNotBlank()) {
                 tvBankOffer.visibility = View.VISIBLE
                 tvBankOffer.text = "\uD83C\uDFE6 ${result.bankOfferHint}"
@@ -333,7 +380,6 @@ class ChatAdapter(
                 tvBankOffer.visibility = View.GONE
             }
 
-            // Delivery + Trust badges (Assured / Prime / Replacement)
             val metaParts = buildList {
                 if (result.deliveryHint.isNotBlank()) add(result.deliveryHint)
                 if (!result.isNonReturnable && result.returnPolicyLabel.isNotBlank()) add(result.returnPolicyLabel)
@@ -346,7 +392,6 @@ class ChatAdapter(
                 tvDeliveryHint.visibility = View.GONE
             }
 
-            // Prominent Red Alert for Non-returnable products
             if (result.isNonReturnable) {
                 tvReturnPolicyAlert.visibility = View.VISIBLE
                 tvReturnPolicyAlert.text = "\u26A0 Non-returnable — soch samajh ke order karna!"
@@ -354,7 +399,6 @@ class ChatAdapter(
                 tvReturnPolicyAlert.visibility = View.GONE
             }
 
-            // Live Review & Verdict
             val review = result.review
             if (review != null && (review.ratingText.isNotEmpty() || review.verdictSummary.isNotEmpty())) {
                 reviewSection.visibility = View.VISIBLE

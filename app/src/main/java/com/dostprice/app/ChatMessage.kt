@@ -152,6 +152,10 @@ sealed class ChatMessage {
         val label: String
     ) : ChatMessage()
 
+    data class QuickChips(
+        override val id: Long
+    ) : ChatMessage()
+
     data class UserText(
         override val id: Long,
         val text: String,
@@ -174,6 +178,7 @@ sealed class ChatMessage {
         val totalSites: Int,
         val completedSites: Int,
         val showMiniGame: Boolean,
+        val progressUnit: String = "sites",
         val resultsReady: Boolean = false,
         val readyBannerText: String = "",
         val timestamp: String
@@ -186,6 +191,17 @@ sealed class ChatMessage {
         val queryTitle: String,
         val results: List<ProductResult>,
         val failedSiteNote: String,
+        val shareText: String,
+        val timestamp: String
+    ) : ChatMessage()
+
+    data class DostWebAnswer(
+        override val id: Long,
+        val headerText: String,
+        val answerText: String,
+        val checkedSourcesText: String,
+        val failedNote: String,
+        val disclaimerText: String,
         val shareText: String,
         val timestamp: String
     ) : ChatMessage()

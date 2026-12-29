@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DostPrice"
+rootProject.name = "AskAnything"
 include(":app")

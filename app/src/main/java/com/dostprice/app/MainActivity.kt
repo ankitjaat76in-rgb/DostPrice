@@ -32,10 +32,11 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Dost Price — Zero-server, live Hinglish chat-style price checker & smart shopping advisor.
- * - Chat messages exist ONLY in RAM and clear on close or when tapping New Chat / Clear Chat.
- * - Saved deals & preferences use strictly local SharedPreferences + JSONArray.
- * - Includes Deal Runner mini-game while 5 parallel hidden WebViews fetch live prices.
+ * AskAnything — Zero-server, OLED Dark Mode Android assistant.
+ * - Mode A: Casual small talk (Hinglish or Simple English)
+ * - Mode B: 5-site live e-commerce price, review & return-policy checker
+ * - Mode C: 4-source live general web answerer with cross-check & AI accuracy disclaimer
+ * - Includes Deal Runner mini-game, Voice Search, Share-to-App, and 4-tab bottom nav.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -81,10 +82,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var savedStorage: SavedStorage
     private lateinit var adapter: ChatAdapter
     private lateinit var priceFetcher: LivePriceFetcher
+    private lateinit var webAnswerer: MultiSourceWebAnswerer
 
     // Strictly in-memory chat state — zero Room, SQLite, or server storage.
     private val messages = mutableListOf<ChatMessage>()
-    private val pendingReadyResults = mutableMapOf<Long, ChatMessage.DostResults>()
+    private val pendingReadyMessages = mutableMapOf<Long, ChatMessage>()
     private val gameInteractedForBubble = mutableSetOf<Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val idCounter = AtomicLong(1L)
@@ -114,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         savedStorage = SavedStorage(this)
         bindViews()
         priceFetcher = LivePriceFetcher(this, hiddenWebViewContainer)
+        webAnswerer = MultiSourceWebAnswerer(this, hiddenWebViewContainer)
 
         setupChatList()
         setupSavedTab()
@@ -178,7 +181,7 @@ class MainActivity : AppCompatActivity() {
             items = messages,
             savedStorage = savedStorage,
             onBuyClick = { product -> openGenuineProductUrl(product.productUrl) },
-            onShareDealClick = { shareText -> shareDeal(shareText) },
+            onShareDealClick = { shareText -> sharePlainText(shareText) },
             onToggleSaveClick = { product, queryHint ->
                 val saved = savedStorage.toggleSave(product, queryHint)
                 val toastRes = if (saved) R.string.deal_saved_toast else R.string.deal_removed_toast
@@ -186,10 +189,13 @@ class MainActivity : AppCompatActivity() {
                 if (activeTab == AppTab.SAVED) refreshSavedTab()
             },
             onViewReadyResultsClick = { bubbleId ->
-                revealPendingResults(bubbleId)
+                revealPendingMessage(bubbleId)
             },
             onGameInteracted = {
                 activeSearchingBubbleId?.let { gameInteractedForBubble.add(it) }
+            },
+            onQuickChipClick = { chipText ->
+                handleUserInput(chipText, isVoice = false)
             }
         )
 
@@ -251,7 +257,6 @@ class MainActivity : AppCompatActivity() {
     private fun setupBottomNav() {
         navHome.setOnClickListener { switchToTab(AppTab.HOME) }
         navNewChat.setOnClickListener {
-            // Action button: clears RAM chat, resets welcome message, stays on Home
             clearChatAndReset()
             switchToTab(AppTab.HOME)
         }
@@ -299,14 +304,15 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         priceFetcher.destroy()
+        webAnswerer.destroy()
         messages.clear()
-        pendingReadyResults.clear()
+        pendingReadyMessages.clear()
         super.onDestroy()
     }
 
     private fun showWelcomeConversation() {
         messages.clear()
-        pendingReadyResults.clear()
+        pendingReadyMessages.clear()
         gameInteractedForBubble.clear()
         activeSearchingBubbleId = null
         messages.add(ChatMessage.DateHeader(nextId(), getString(R.string.today_label)))
@@ -317,6 +323,7 @@ class MainActivity : AppCompatActivity() {
                 currentTime()
             )
         )
+        messages.add(ChatMessage.QuickChips(nextId()))
         adapter.notifyDataSetChanged()
         setStatusReady()
     }
@@ -324,6 +331,7 @@ class MainActivity : AppCompatActivity() {
     private fun clearChatAndReset() {
         mainHandler.removeCallbacksAndMessages(null)
         priceFetcher.cancelAll()
+        webAnswerer.cancelAll()
         showWelcomeConversation()
     }
 
@@ -357,17 +365,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun removeQuickChipsIfPresent() {
+        val chipIdx = messages.indexOfFirst { it is ChatMessage.QuickChips }
+        if (chipIdx != -1) {
+            messages.removeAt(chipIdx)
+            adapter.notifyItemRemoved(chipIdx)
+        }
+    }
+
     private fun handleUserInput(rawText: String, isVoice: Boolean) {
         val style = savedStorage.dostStyle
-        val now = currentTime()
         val anyUrl = QueryParser.extractFirstUrl(rawText)
         val parsed = QueryParser.parse(rawText)
+
+        // Hide starter suggestion chips once the user starts chatting
+        removeQuickChipsIfPresent()
 
         appendMessage(
             ChatMessage.UserText(
                 id = nextId(),
                 text = rawText,
-                timestamp = now,
+                timestamp = currentTime(),
                 isVoice = isVoice,
                 sharedTitle = parsed.cleanedQuery.ifBlank { null },
                 sharedSiteName = parsed.urlSourceSite?.displayName,
@@ -375,14 +393,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        // 1. Casual small talk never triggers WebView scrapes
-        val smallTalkReply = DostResponder.detectSmallTalkReply(rawText, style)
-        if (smallTalkReply != null && anyUrl == null) {
-            appendMessage(ChatMessage.DostText(nextId(), smallTalkReply, currentTime()))
-            return
-        }
-
-        // 2. Reject non-official / third-party redirect URLs strictly
+        // Reject non-official / third-party redirect URLs strictly
         if (anyUrl != null && parsed.extractedUrl == null) {
             appendMessage(
                 ChatMessage.DostText(nextId(), DostResponder.unsupportedLinkReply(style), currentTime())
@@ -390,22 +401,96 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // 3. Direct official product URL flow
-        if (parsed.extractedUrl != null) {
-            handleProductUrlSearch(parsed, style)
-            return
-        }
+        // Route via Dual-Mode Query Router
+        when (parsed.mode) {
+            QueryMode.SMALL_TALK -> {
+                val reply = DostResponder.detectSmallTalkReply(rawText, style)
+                    ?: DostResponder.welcomeMessage(style)
+                appendMessage(ChatMessage.DostText(nextId(), reply, currentTime()))
+            }
 
-        // 4. Plain product query flow
-        val cleanQuery = parsed.cleanedQuery.ifBlank { rawText.trim() }
-        if (cleanQuery.length < 2) {
-            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
-            return
+            QueryMode.WEB_QUESTION -> {
+                runMultiSourceWebAnswer(rawText.trim(), style)
+            }
+
+            QueryMode.SHOPPING -> {
+                if (parsed.extractedUrl != null) {
+                    handleProductUrlSearch(parsed, style)
+                } else {
+                    val cleanQuery = parsed.cleanedQuery.ifBlank { rawText.trim() }
+                    if (cleanQuery.length < 2) {
+                        appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
+                    } else {
+                        runFiveSiteLiveSearch(cleanQuery, parsed.targetSites, style, seedResult = null)
+                    }
+                }
+            }
         }
-        runFiveSiteLiveSearch(cleanQuery, parsed.targetSites, style, seedResult = null)
+    }
+
+    private fun runMultiSourceWebAnswer(question: String, style: DostStyle) {
+        priceFetcher.cancelAll()
+        webAnswerer.cancelAll()
+
+        val searchingId = nextId()
+        val showGame = savedStorage.isMiniGameEnabled
+        activeSearchingBubbleId = searchingId
+        setStatusChecking()
+
+        appendMessage(
+            ChatMessage.DostSearching(
+                id = searchingId,
+                text = DostResponder.webSearchingReply(showGame = showGame, style = style),
+                totalSites = MultiSourceWebAnswerer.WebSource.entries.size,
+                completedSites = 0,
+                showMiniGame = showGame,
+                progressUnit = "sources",
+                timestamp = currentTime()
+            )
+        )
+
+        webAnswerer.fetchAnswer(question, object : MultiSourceWebAnswerer.AnswerCallback {
+            override fun onSourceProgress(
+                completedCount: Int,
+                totalCount: Int,
+                source: MultiSourceWebAnswerer.WebSource
+            ) {
+                val idx = messages.indexOfFirst { it.id == searchingId }
+                if (idx == -1) return
+                val current = messages[idx]
+                if (current is ChatMessage.DostSearching) {
+                    messages[idx] = current.copy(completedSites = completedCount)
+                    adapter.notifyItemChanged(idx)
+                }
+            }
+
+            override fun onComplete(answer: SynthesizedAnswer?, failedSources: List<String>) {
+                setStatusReady()
+                val finalMessage: ChatMessage = if (answer != null) {
+                    ChatMessage.DostWebAnswer(
+                        id = searchingId,
+                        headerText = DostResponder.webAnswerHeader(style),
+                        answerText = answer.answerText,
+                        checkedSourcesText = "Checked on: ${answer.matchedSources.joinToString(" • ")}",
+                        failedNote = DostResponder.webFailedNote(failedSources, style),
+                        disclaimerText = DostResponder.aiDisclaimer(style),
+                        shareText = DostResponder.formatShareAnswerText(question, answer),
+                        timestamp = currentTime()
+                    )
+                } else {
+                    ChatMessage.DostText(
+                        id = searchingId,
+                        text = DostResponder.webNoAnswerReply(style),
+                        timestamp = currentTime()
+                    )
+                }
+                deliverWithOptionalGameBanner(searchingId, finalMessage, style)
+            }
+        })
     }
 
     private fun handleProductUrlSearch(parsed: ParsedQuery, style: DostStyle) {
+        webAnswerer.cancelAll()
         val url = parsed.extractedUrl ?: return
         val initialSites = parsed.targetSites
         val searchingId = nextId()
@@ -431,6 +516,7 @@ class MainActivity : AppCompatActivity() {
                 totalSites = initialSites.size,
                 completedSites = 0,
                 showMiniGame = showGame,
+                progressUnit = "sites",
                 timestamp = currentTime()
             )
         )
@@ -468,6 +554,7 @@ class MainActivity : AppCompatActivity() {
                         totalSites = targetSites.size,
                         completedSites = if (pageResult != null) 1 else 0,
                         showMiniGame = showGame,
+                        progressUnit = "sites",
                         timestamp = currentTime()
                     )
                 )
@@ -483,6 +570,7 @@ class MainActivity : AppCompatActivity() {
         style: DostStyle,
         seedResult: ProductResult?
     ) {
+        webAnswerer.cancelAll()
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
         activeSearchingBubbleId = searchingId
@@ -494,6 +582,7 @@ class MainActivity : AppCompatActivity() {
                 totalSites = sites.size,
                 completedSites = 0,
                 showMiniGame = showGame,
+                progressUnit = "sites",
                 timestamp = currentTime()
             )
         )
@@ -532,60 +621,60 @@ class MainActivity : AppCompatActivity() {
                     failedSites: List<StoreSite>
                 ) {
                     setStatusReady()
-                    val summary = DostResponder.resultsSummary(results, style)
-                    val advisorNote = DostResponder.buildAdvisorNote(results, style)
-                    val failedNote = DostResponder.failedSitesNote(failedSites, style)
-                    val shareText = DostResponder.formatShareDealText(query, results)
-
                     val resultMsg = ChatMessage.DostResults(
                         id = bubbleId,
-                        summaryText = summary,
-                        advisorNote = advisorNote,
+                        summaryText = DostResponder.resultsSummary(results, style),
+                        advisorNote = DostResponder.buildAdvisorNote(results, style),
                         queryTitle = query,
                         results = results,
-                        failedSiteNote = failedNote,
-                        shareText = shareText,
+                        failedSiteNote = DostResponder.failedSitesNote(failedSites, style),
+                        shareText = DostResponder.formatShareDealText(query, results),
                         timestamp = currentTime()
                     )
-
-                    val idx = messages.indexOfFirst { it.id == bubbleId }
-                    val current = if (idx != -1) messages[idx] as? ChatMessage.DostSearching else null
-
-                    if (current != null && current.showMiniGame) {
-                        // Do NOT abruptly kill the game! Show bright green clickable banner below it.
-                        pendingReadyResults[bubbleId] = resultMsg
-                        val banner = if (style == DostStyle.ENGLISH) {
-                            getString(R.string.results_ready_btn_en)
-                        } else {
-                            getString(R.string.results_ready_btn)
-                        }
-                        messages[idx] = current.copy(
-                            completedSites = current.totalSites,
-                            resultsReady = true,
-                            readyBannerText = banner
-                        )
-                        adapter.notifyItemChanged(idx)
-                        chatRecyclerView.scrollToPosition(idx)
-
-                        // If user hasn't interacted with the game, smoothly reveal results after 1.1s
-                        mainHandler.postDelayed({
-                            if (pendingReadyResults.containsKey(bubbleId) &&
-                                bubbleId !in gameInteractedForBubble
-                            ) {
-                                revealPendingResults(bubbleId)
-                            }
-                        }, 1100L)
-                    } else {
-                        activeSearchingBubbleId = null
-                        replaceMessage(bubbleId, resultMsg)
-                    }
+                    deliverWithOptionalGameBanner(bubbleId, resultMsg, style)
                 }
             }
         )
     }
 
-    private fun revealPendingResults(bubbleId: Long) {
-        val ready = pendingReadyResults.remove(bubbleId) ?: return
+    private fun deliverWithOptionalGameBanner(
+        bubbleId: Long,
+        finalMessage: ChatMessage,
+        style: DostStyle
+    ) {
+        val idx = messages.indexOfFirst { it.id == bubbleId }
+        val current = if (idx != -1) messages[idx] as? ChatMessage.DostSearching else null
+
+        if (current != null && current.showMiniGame) {
+            pendingReadyMessages[bubbleId] = finalMessage
+            val banner = if (style == DostStyle.ENGLISH) {
+                getString(R.string.results_ready_btn_en)
+            } else {
+                getString(R.string.results_ready_btn)
+            }
+            messages[idx] = current.copy(
+                completedSites = current.totalSites,
+                resultsReady = true,
+                readyBannerText = banner
+            )
+            adapter.notifyItemChanged(idx)
+            chatRecyclerView.scrollToPosition(idx)
+
+            mainHandler.postDelayed({
+                if (pendingReadyMessages.containsKey(bubbleId) &&
+                    bubbleId !in gameInteractedForBubble
+                ) {
+                    revealPendingMessage(bubbleId)
+                }
+            }, 1100L)
+        } else {
+            activeSearchingBubbleId = null
+            replaceMessage(bubbleId, finalMessage)
+        }
+    }
+
+    private fun revealPendingMessage(bubbleId: Long) {
+        val ready = pendingReadyMessages.remove(bubbleId) ?: return
         gameInteractedForBubble.remove(bubbleId)
         if (activeSearchingBubbleId == bubbleId) activeSearchingBubbleId = null
         replaceMessage(bubbleId, ready)
@@ -605,12 +694,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun shareDeal(dealText: String) {
+    private fun sharePlainText(text: String) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, dealText)
+            putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(shareIntent, getString(R.string.share_this_deal)))
+        startActivity(Intent.createChooser(shareIntent, getString(R.string.share_answer)))
     }
 
     private fun setStatusReady() {

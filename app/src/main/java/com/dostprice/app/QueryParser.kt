@@ -3,7 +3,14 @@ package com.dostprice.app
 import java.net.URI
 import java.util.Locale
 
+enum class QueryMode {
+    SMALL_TALK,
+    SHOPPING,
+    WEB_QUESTION
+}
+
 data class ParsedQuery(
+    val mode: QueryMode,
     val rawInput: String,
     val cleanedQuery: String,
     val extractedUrl: String?,
@@ -14,8 +21,10 @@ data class ParsedQuery(
 )
 
 /**
- * Smart Hinglish query parser with filler stripping, URL detection,
- * category routing, accessory filtering, and strict official-domain validation.
+ * Dual-mode query router & smart Hinglish parser:
+ * - Mode A: SMALL_TALK (greetings, thanks, ok, bye)
+ * - Mode B: SHOPPING (official store URLs or shopping/product keywords)
+ * - Mode C: WEB_QUESTION (any GK, current affairs, factual, or '?' question without shopping intent)
  */
 object QueryParser {
 
@@ -37,6 +46,27 @@ object QueryParser {
         "levis", "zara", "campus", "woodland", "crocs", "denim", "top",
         "tops", "heels", "loafers", "flats", "sweater", "sweatshirt", "shorts",
         "joggers", "trackpant", "suit", "blazer", "lehenga", "handbag", "wallet"
+    )
+
+    private val SHOPPING_KEYWORDS = setOf(
+        "price", "prices", "rate", "rates", "buy", "cost", "deal", "deals",
+        "offer", "offers", "discount", "sasta", "under", "budget", "order",
+        "phone", "mobile", "smartphone", "iphone", "samsung", "oneplus", "xiaomi",
+        "redmi", "realme", "vivo", "oppo", "pixel", "motorola", "laptop", "macbook",
+        "tablet", "ipad", "tv", "earbuds", "headphones", "headset", "speaker",
+        "boat", "jbl", "sony", "smartwatch", "camera", "fridge", "ac", "cooler",
+        "mixer", "washing", "monitor", "keyboard", "mouse", "ssd", "router",
+        "charger", "powerbank", "perfume", "bag", "backpack", "bottle"
+    ) + FASHION_KEYWORDS
+
+    private val QUESTION_KEYWORDS = setOf(
+        "kaun", "kon", "kya", "kab", "kahan", "kaha", "kyu", "kyun", "kaise",
+        "who", "what", "when", "where", "why", "how", "which", "whom",
+        "pm", "cm", "president", "capital", "history", "meaning", "matlab",
+        "define", "definition", "explain", "difference", "population", "ceo",
+        "founder", "inventor", "weather", "score", "match", "news", "formula",
+        "fullform", "full form", "tallest", "largest", "smallest", "fastest",
+        "distance", "currency", "language", "gdp", "birthday", "age", "height"
     )
 
     private val ACCESSORY_KEYWORDS = setOf(
@@ -69,8 +99,10 @@ object QueryParser {
         val cleaned = cleanProductQuery(textWithoutUrl)
         val category = detectCategory(cleaned.ifEmpty { trimmed })
         val sites = getTargetSites(category)
+        val mode = classifyMode(trimmed, hasUrl = (urlMatch != null), maxBudget = maxBudget)
 
         return ParsedQuery(
+            mode = mode,
             rawInput = trimmed,
             cleanedQuery = cleaned,
             extractedUrl = validUrl,
@@ -79,6 +111,39 @@ object QueryParser {
             targetSites = sites,
             maxBudgetInr = maxBudget
         )
+    }
+
+    /**
+     * Classifies user input into Mode A (SMALL_TALK), Mode B (SHOPPING), or Mode C (WEB_QUESTION).
+     */
+    fun classifyMode(rawInput: String, hasUrl: Boolean = false, maxBudget: Int? = null): QueryMode {
+        val trimmed = rawInput.trim()
+        if (hasUrl) return QueryMode.SHOPPING
+        if (DostResponder.detectSmallTalkReply(trimmed) != null) return QueryMode.SMALL_TALK
+
+        val lower = trimmed.lowercase(Locale.ROOT)
+        val tokens = lower.split(Regex("[^a-z0-9-]+")).filter { it.isNotEmpty() }.toSet()
+
+        val hasShoppingIntent = maxBudget != null ||
+            tokens.any { it in SHOPPING_KEYWORDS } ||
+            lower.contains("kitne ka") ||
+            lower.contains("kitna ka") ||
+            lower.contains("ke andar") ||
+            lower.contains("ka rate") ||
+            lower.contains("ka price") ||
+            lower.contains("buy ")
+
+        val hasQuestionIntent = trimmed.endsWith("?") ||
+            tokens.any { it in QUESTION_KEYWORDS } ||
+            lower.contains("full form") ||
+            lower.contains("batao ") ||
+            lower.contains("matlab kya")
+
+        return when {
+            hasShoppingIntent -> QueryMode.SHOPPING
+            hasQuestionIntent -> QueryMode.WEB_QUESTION
+            else -> QueryMode.SHOPPING
+        }
     }
 
     fun cleanProductQuery(input: String): String {
@@ -132,10 +197,6 @@ object QueryParser {
         }
     }
 
-    /**
-     * Skips obvious accessories (cover, case, tempered glass, cable, sticker, pouch, skin)
-     * unless the user specifically searched for those words.
-     */
     fun isRelevantProduct(candidateTitle: String, userQuery: String): Boolean {
         val titleLower = candidateTitle.lowercase(Locale.ROOT)
         val queryLower = userQuery.lowercase(Locale.ROOT)
@@ -148,33 +209,19 @@ object QueryParser {
             }
         }
 
-        // Require at least one meaningful query token match if query has alphanumeric tokens
         val meaningfulTokens = queryLower
             .split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 2 && it !in FILLER_WORDS }
 
         if (meaningfulTokens.isEmpty()) return true
-
-        val matchedCount = meaningfulTokens.count { token ->
-            titleLower.contains(token)
-        }
-        return matchedCount >= 1
+        return meaningfulTokens.any { token -> titleLower.contains(token) }
     }
 
-    /**
-     * Extracts URL if the user shared text containing a link (e.g. from Amazon/Flipkart Share button).
-     */
     fun extractFirstUrl(text: String): String? {
         return URL_REGEX.find(text)?.value?.trimEnd('.', ',', ';', ')', ']')
     }
 
-    /**
-     * Strictly validates that a URL uses HTTPS and belongs to one of the official store domains.
-     * Never allows third-party redirects, cloakers, javascript:, intent:, or sketchy hosts.
-     */
-    fun isOfficialProductUrl(url: String): Boolean {
-        return sanitizeOfficialUrl(url) != null
-    }
+    fun isOfficialProductUrl(url: String): Boolean = sanitizeOfficialUrl(url) != null
 
     fun getOfficialSite(url: String): StoreSite? {
         return try {
@@ -197,13 +244,12 @@ object QueryParser {
             val host = uri.host?.lowercase(Locale.ROOT) ?: return null
             val site = StoreSite.fromHost(host) ?: return null
 
-            // Upgrade http to https strictly on official store hosts
-            val safeHost = when {
-                host == site.officialDomain || host.endsWith(".${site.officialDomain}") -> host
-                else -> return null
+            val safeHost = if (host == site.officialDomain || host.endsWith(".${site.officialDomain}")) {
+                host
+            } else {
+                return null
             }
 
-            // Reject open-redirect style URLs targeting external hosts in query params
             val query = uri.rawQuery
             val lowerQuery = query?.lowercase(Locale.ROOT).orEmpty()
             if (lowerQuery.contains("redirect=http") ||
@@ -213,7 +259,6 @@ object QueryParser {
                 return null
             }
 
-            // Keep clean official product path and minimal safe query (e.g. Flipkart pid)
             val safePath = uri.rawPath.orEmpty().ifEmpty { "/" }
             val safeQuery = filterSafeQueryParams(site, query)
             if (safeQuery.isNullOrEmpty()) {
@@ -245,9 +290,6 @@ object QueryParser {
         return kept.joinToString("&").ifEmpty { null }
     }
 
-    /**
-     * Parses raw price strings like "₹1,14,999", "Rs. 2,399.00", "2399" into integer INR.
-     */
     fun parsePriceInr(rawPrice: String): Int? {
         val cleaned = rawPrice
             .replace("₹", "")
@@ -259,7 +301,6 @@ object QueryParser {
 
         val match = Regex("([0-9]{2,7})(?:\\.[0-9]{1,2})?").find(cleaned) ?: return null
         val value = match.groupValues[1].toIntOrNull() ?: return null
-        // Sanity check bounds for Indian retail products
         return if (value in 49..999999) value else null
     }
 }
