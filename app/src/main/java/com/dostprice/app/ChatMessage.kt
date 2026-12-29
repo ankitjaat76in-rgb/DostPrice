@@ -109,21 +109,23 @@ enum class ProductCategory {
     ELECTRONICS
 }
 
-enum class ReviewVerdict(val badgeLabel: String) {
-    MUST_BUY("Le Le Bhai! \uD83D\uDD25"),
-    DECENT("Theek-Thaak Hai \u26A0\uFE0F"),
-    AVOID("Mat Le Bhai! \u274C"),
-    UNKNOWN("")
+enum class ReviewVerdict(val badgeLabel: String, val englishLabel: String) {
+    MUST_BUY("Le Le Bhai! (Must Buy)", "Must Buy \uD83D\uDD25"),
+    DECENT("Theek-Thaak Hai", "Decent Option \u26A0\uFE0F"),
+    AVOID("Mat Le Bhai! (Avoid)", "Avoid \u274C"),
+    UNKNOWN("", "")
 }
 
 data class ProductReview(
     val rating: Double?,
     val ratingText: String,
     val reviewCount: String,
+    val reviewCountNumeric: Int? = null,
     val pros: List<String>,
     val cons: List<String>,
     val verdict: ReviewVerdict,
-    val verdictSummary: String
+    val verdictSummary: String,
+    val fakeReviewWarning: String = ""
 )
 
 data class ProductResult(
@@ -134,6 +136,11 @@ data class ProductResult(
     val productUrl: String,
     val deliveryHint: String = "",
     val review: ProductReview? = null,
+    val bankOfferHint: String = "",
+    val returnPolicyLabel: String = "",
+    val isNonReturnable: Boolean = false,
+    val trustBadges: List<String> = emptyList(),
+    val cheaperVariantHint: String = "",
     val isLowest: Boolean = false
 )
 
@@ -166,12 +173,16 @@ sealed class ChatMessage {
         val text: String,
         val totalSites: Int,
         val completedSites: Int,
+        val showMiniGame: Boolean,
+        val resultsReady: Boolean = false,
+        val readyBannerText: String = "",
         val timestamp: String
     ) : ChatMessage()
 
     data class DostResults(
         override val id: Long,
         val summaryText: String,
+        val advisorNote: String,
         val queryTitle: String,
         val results: List<ProductResult>,
         val failedSiteNote: String,

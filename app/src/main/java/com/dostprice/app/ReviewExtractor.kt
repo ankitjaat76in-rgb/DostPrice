@@ -4,7 +4,8 @@ import java.util.Locale
 
 /**
  * Parses live customer rating, review count, and sentiment highlights
- * from WebView DOM extracts and computes the Dost Verdict badge & summary.
+ * from WebView DOM extracts, computes Dost Verdict badge, and flags
+ * suspicious high-rating / low-review-count listings.
  */
 object ReviewExtractor {
 
@@ -57,32 +58,37 @@ object ReviewExtractor {
     fun buildReview(
         rawRating: String,
         rawReviewCount: String,
-        rawSentimentSnippet: String
+        rawSentimentSnippet: String,
+        style: DostStyle = DostStyle.HINGLISH
     ): ProductReview? {
         val rating = parseRating(rawRating)
+        val numericCount = ProductAdvisor.parseNumericReviewCount(rawReviewCount)
         val reviewCount = normalizeReviewCount(rawReviewCount)
         val snippetLower = rawSentimentSnippet.lowercase(Locale.ROOT)
 
         val pros = extractHighlights(snippetLower, POSITIVE_PATTERNS)
         val cons = extractHighlights(snippetLower, NEGATIVE_PATTERNS)
 
-        // Do not show fabricated reviews when neither rating nor highlights are present
+        // Do not fabricate reviews when neither rating nor highlights are present
         if (rating == null && pros.isEmpty() && cons.isEmpty()) {
             return null
         }
 
         val verdict = computeVerdict(rating)
         val ratingText = rating?.let { String.format(Locale.US, "%.1f\u2605", it) }.orEmpty()
-        val summary = buildVerdictSummary(verdict, ratingText, pros, cons)
+        val fakeWarning = ProductAdvisor.buildFakeReviewWarning(rating, numericCount, style)
+        val summary = buildVerdictSummary(verdict, ratingText, pros, cons, style)
 
         return ProductReview(
             rating = rating,
             ratingText = ratingText,
             reviewCount = reviewCount,
+            reviewCountNumeric = numericCount,
             pros = pros,
             cons = cons,
             verdict = verdict,
-            verdictSummary = summary
+            verdictSummary = summary,
+            fakeReviewWarning = fakeWarning
         )
     }
 
@@ -132,31 +138,50 @@ object ReviewExtractor {
         verdict: ReviewVerdict,
         ratingText: String,
         pros: List<String>,
-        cons: List<String>
+        cons: List<String>,
+        style: DostStyle
     ): String {
         val proPhrase = pros.firstOrNull()
         val conPhrase = cons.firstOrNull()
-        return when (verdict) {
-            ReviewVerdict.MUST_BUY -> {
-                if (proPhrase != null) {
+        return if (style == DostStyle.ENGLISH) {
+            when (verdict) {
+                ReviewVerdict.MUST_BUY -> if (proPhrase != null) {
+                    "Rated $ratingText — buyers love it ($proPhrase)."
+                } else {
+                    "Rated $ratingText — strong customer feedback."
+                }
+                ReviewVerdict.DECENT -> if (conPhrase != null) {
+                    "Decent $ratingText rating, though some mention: $conPhrase."
+                } else {
+                    "Mixed reviews at $ratingText. Check price before buying."
+                }
+                ReviewVerdict.AVOID -> {
+                    val reason = conPhrase ?: "quality/heating complaints"
+                    "Low rating ($ratingText) — reviewers flagged $reason."
+                }
+                ReviewVerdict.UNKNOWN -> when {
+                    proPhrase != null -> "Buyers highlight: $proPhrase."
+                    conPhrase != null -> "Watch out: $conPhrase mentioned."
+                    else -> ""
+                }
+            }
+        } else {
+            when (verdict) {
+                ReviewVerdict.MUST_BUY -> if (proPhrase != null) {
                     "Bhai log deewane hain iske, $ratingText rating hai! $proPhrase bol rahe hain sab."
                 } else {
                     "Bhai log deewane hain iske, $ratingText rating hai! Solid deal lag rahi hai."
                 }
-            }
-            ReviewVerdict.DECENT -> {
-                if (conPhrase != null) {
+                ReviewVerdict.DECENT -> if (conPhrase != null) {
                     "Rating okay hai ($ratingText), par kuch log bol rahe hain: $conPhrase."
                 } else {
                     "Overpriced thoda lag sakta hai, par rating okay hai ($ratingText). Reviews mixed hain."
                 }
-            }
-            ReviewVerdict.AVOID -> {
-                val reason = conPhrase ?: "product kharab/heats up"
-                "Avoid kar yaar, log bol rahe hain $reason ho raha hai ($ratingText)."
-            }
-            ReviewVerdict.UNKNOWN -> {
-                when {
+                ReviewVerdict.AVOID -> {
+                    val reason = conPhrase ?: "product kharab/heats up"
+                    "Avoid kar yaar, log bol rahe hain $reason ho raha hai ($ratingText)."
+                }
+                ReviewVerdict.UNKNOWN -> when {
                     proPhrase != null -> "Log bol rahe hain: $proPhrase."
                     conPhrase != null -> "Dhyan dena bhai: $conPhrase mention hua hai."
                     else -> ""

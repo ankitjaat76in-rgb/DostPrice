@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/loadingGameCard"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:orientation="vertical">
+
+    <!-- Compact rounded Deal Runner game container (~180dp height) -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="176dp"
+        android:background="@drawable/bg_game_frame"
+        android:clipToOutline="true"
+        android:padding="1dp">
+
+        <com.dostprice.app.DealRunnerView
+            android:id="@+id/dealRunnerView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
+    <!-- Bright green clickable banner when all 5 sites finish loading -->
+    <TextView
+        android:id="@+id/btnViewReadyResults"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_btn_results_ready"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:text="@string/results_ready_btn"
+        android:textColor="@color/text_white"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:visibility="visible" />
+
+</LinearLayout>

@@ -7,7 +7,7 @@
     android:orientation="horizontal"
     android:paddingStart="2dp"
     android:paddingTop="4dp"
-    android:paddingEnd="28dp"
+    android:paddingEnd="24dp"
     android:paddingBottom="4dp">
 
     <ImageView
@@ -35,7 +35,7 @@
             android:id="@+id/typingDotsContainer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
+            android:layout_marginBottom="7dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone"
@@ -78,8 +78,16 @@
             android:layout_height="wrap_content"
             android:lineSpacingExtra="3dp"
             android:textColor="@color/text_primary"
-            android:textSize="15sp"
+            android:textSize="14.5sp"
             tools:text="Le bhai, dekh liya! Abhi sabse sasta Flipkart pe mil raha hai." />
+
+        <!-- Embedded Deal Runner Mini-Game Card (visible while fetching if enabled) -->
+        <include
+            android:id="@+id/includedLoadingGame"
+            layout="@layout/item_loading_game"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
 
         <!-- Dynamic Price Cards Stack -->
         <LinearLayout
@@ -91,6 +99,24 @@
             android:visibility="gone"
             tools:visibility="visible" />
 
+        <!-- Optional Smart Advisor Note (Cheaper Variant & Sale Season Calendar Hint) -->
+        <TextView
+            android:id="@+id/tvAdvisorNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:background="@drawable/bg_alert_fake_review"
+            android:lineSpacingExtra="2dp"
+            android:paddingStart="9dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/verdict_decent_text"
+            android:textSize="11.5sp"
+            android:visibility="gone"
+            tools:text="Sale aas-paas hai (Month-End Sale), zaroori na ho to thoda ruk sakta hai bhai!"
+            tools:visibility="visible" />
+
         <!-- Failed / Timed-out Sites Subtle Note -->
         <TextView
             android:id="@+id/tvFailedNote"
@@ -99,9 +125,9 @@
             android:layout_marginTop="6dp"
             android:lineSpacingExtra="2dp"
             android:textColor="@color/text_secondary"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:visibility="gone"
-            tools:text="Croma abhi load nahi hua yaar, shayad network slow hai ya unki site busy hai."
+            tools:text="Croma abhi load nahi hua yaar, network slow lag raha hai."
             tools:visibility="visible" />
 
         <!-- Footer: Share Deal Button + Timestamp -->

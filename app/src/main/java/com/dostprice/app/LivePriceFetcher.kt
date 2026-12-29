@@ -2,7 +2,6 @@ package com.dostprice.app
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -16,11 +15,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 5-parallel hidden WebViews live price & review fetcher.
- * - Attaches up to 5 reusable invisible WebViews inside an off-screen container so JS runs.
- * - Uses blockNetworkImage = true for fast loading and minimal mobile data use.
+ * 5-parallel hidden WebViews live price, review, bank offer & return-policy fetcher.
+ * - Attaches up to 5 reusable invisible WebViews inside an off-screen container so JS executes.
+ * - blockNetworkImage = true for fast loading and low mobile data use.
  * - Enforces a strict 12-second timeout per site so the UI never hangs.
- * - Extracts genuine official links, prices, delivery hints, ratings, review counts, and sentiment.
+ * - Runs on-device ProductAdvisor checks (fake review warning, non-returnable policy,
+ *   Assured/Prime badges, bank offer hints, and cheaper variant/color detection).
  */
 class LivePriceFetcher(
     context: Context,
@@ -109,11 +109,11 @@ class LivePriceFetcher(
         webViews.clear()
     }
 
-    /**
-     * Step 1 for shared/pasted official product URLs:
-     * Loads the page in one hidden WebView to extract the clean product title (and review/price if visible).
-     */
-    fun extractTitleFromProductUrl(officialUrl: String, callback: LinkTitleCallback) {
+    fun extractTitleFromProductUrl(
+        officialUrl: String,
+        style: DostStyle = DostStyle.HINGLISH,
+        callback: LinkTitleCallback
+    ) {
         cancelAll()
         val sessionId = activeSessionId
         val safeUrl = QueryParser.sanitizeOfficialUrl(officialUrl)
@@ -167,11 +167,17 @@ class LivePriceFetcher(
                         val title = parsed?.optString("title").orEmpty().trim()
                         val cleanedTitle = sanitizePageTitle(title, sourceSite)
                         if (cleanedTitle.length >= 4) {
+                            val pageText = parsed?.optString("sentiment").orEmpty()
                             val price = QueryParser.parsePriceInr(parsed?.optString("price").orEmpty())
+                            val policy = ProductAdvisor.extractReturnPolicyInfo(pageText)
+                            val bankOffer = ProductAdvisor.extractBankOfferHint(
+                                parsed?.optString("offers").orEmpty().ifBlank { pageText }
+                            )
                             val review = ReviewExtractor.buildReview(
                                 rawRating = parsed?.optString("rating").orEmpty(),
                                 rawReviewCount = parsed?.optString("reviewCount").orEmpty(),
-                                rawSentimentSnippet = parsed?.optString("sentiment").orEmpty()
+                                rawSentimentSnippet = pageText,
+                                style = style
                             )
                             val pageResult = price?.let {
                                 ProductResult(
@@ -181,7 +187,11 @@ class LivePriceFetcher(
                                     priceFormatted = DostResponder.formatInr(it),
                                     productUrl = safeUrl,
                                     deliveryHint = parsed?.optString("delivery").orEmpty().trim(),
-                                    review = review
+                                    review = review,
+                                    bankOfferHint = bankOffer,
+                                    returnPolicyLabel = policy.policyLabel,
+                                    isNonReturnable = policy.isNonReturnable,
+                                    trustBadges = policy.trustBadges
                                 )
                             }
                             finish(cleanedTitle, pageResult)
@@ -210,12 +220,10 @@ class LivePriceFetcher(
         wv.loadUrl(safeUrl)
     }
 
-    /**
-     * Fetches live price + rating + review sentiment from up to 5 sites in parallel.
-     */
     fun fetchPrices(
         query: String,
         sites: List<StoreSite>,
+        style: DostStyle = DostStyle.HINGLISH,
         seedResult: ProductResult? = null,
         callback: FetchCallback
     ) {
@@ -298,7 +306,7 @@ class LivePriceFetcher(
                         if (sessionId != activeSessionId || site in settledSites) return@Runnable
                         view.evaluateJavascript(buildSearchExtractionJs(site)) { raw ->
                             if (sessionId != activeSessionId || site in settledSites) return@evaluateJavascript
-                            val best = parseBestCandidate(raw, site, query, searchUrl)
+                            val best = parseBestCandidate(raw, site, query, searchUrl, style)
                             if (best != null) {
                                 markSiteDone(site, best)
                             } else if (attempts < MAX_EXTRACTION_ATTEMPTS) {
@@ -331,43 +339,57 @@ class LivePriceFetcher(
         rawEvalResult: String?,
         site: StoreSite,
         userQuery: String,
-        fallbackSearchUrl: String
+        fallbackSearchUrl: String,
+        style: DostStyle
     ): ProductResult? {
         val json = parseJsonResult(rawEvalResult) ?: return null
         val candidates = json.optJSONArray("items") ?: return null
         val pageSentiment = json.optString("pageSentiment").orEmpty()
 
+        val allRelevant = mutableListOf<Triple<JSONObject, String, Int>>()
         for (i in 0 until candidates.length()) {
             val obj = candidates.optJSONObject(i) ?: continue
             val title = obj.optString("title").trim()
             val priceInr = QueryParser.parsePriceInr(obj.optString("price")) ?: continue
             if (!QueryParser.isRelevantProduct(title, userQuery)) continue
-
-            val rawHref = obj.optString("url").trim()
-            val resolvedUrl = resolveOfficialUrl(rawHref, site)
-                ?: QueryParser.sanitizeOfficialUrl(fallbackSearchUrl)
-                ?: continue
-
-            val delivery = obj.optString("delivery").trim().take(48)
-            val review = ReviewExtractor.buildReview(
-                rawRating = obj.optString("rating"),
-                rawReviewCount = obj.optString("reviewCount"),
-                rawSentimentSnippet = listOf(obj.optString("snippet"), pageSentiment)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-            )
-
-            return ProductResult(
-                site = site,
-                title = title.take(96),
-                priceInr = priceInr,
-                priceFormatted = DostResponder.formatInr(priceInr),
-                productUrl = resolvedUrl,
-                deliveryHint = delivery,
-                review = review
-            )
+            allRelevant.add(Triple(obj, title, priceInr))
         }
-        return null
+
+        val (obj, title, priceInr) = allRelevant.firstOrNull() ?: return null
+        val rawHref = obj.optString("url").trim()
+        val resolvedUrl = resolveOfficialUrl(rawHref, site)
+            ?: QueryParser.sanitizeOfficialUrl(fallbackSearchUrl)
+            ?: return null
+
+        val snippet = obj.optString("snippet")
+        val combinedText = "$snippet $pageSentiment"
+        val delivery = obj.optString("delivery").trim().take(48)
+        val policy = ProductAdvisor.extractReturnPolicyInfo(snippet.ifBlank { pageSentiment })
+        val bankOffer = ProductAdvisor.extractBankOfferHint(snippet.ifBlank { pageSentiment })
+        val review = ReviewExtractor.buildReview(
+            rawRating = obj.optString("rating"),
+            rawReviewCount = obj.optString("reviewCount"),
+            rawSentimentSnippet = combinedText,
+            style = style
+        )
+
+        val otherPairs = allRelevant.drop(1).map { it.second to it.third }
+        val variantHint = ProductAdvisor.detectCheaperVariantHint(title, priceInr, otherPairs, style)
+
+        return ProductResult(
+            site = site,
+            title = title.take(96),
+            priceInr = priceInr,
+            priceFormatted = DostResponder.formatInr(priceInr),
+            productUrl = resolvedUrl,
+            deliveryHint = delivery,
+            review = review,
+            bankOfferHint = bankOffer,
+            returnPolicyLabel = policy.policyLabel,
+            isNonReturnable = policy.isNonReturnable,
+            trustBadges = policy.trustBadges,
+            cheaperVariantHint = variantHint
+        )
     }
 
     private fun resolveOfficialUrl(rawHref: String, site: StoreSite): String? {
@@ -382,7 +404,7 @@ class LivePriceFetcher(
     }
 
     private fun sanitizePageTitle(rawTitle: String, site: StoreSite): String {
-        var t = rawTitle
+        val t = rawTitle
             .replace(Regex("\\s*\\|\\s*.*$"), "")
             .replace(Regex("\\s*-\\s*Buy.*$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s*:\\s*Amazon\\.in.*$", RegexOption.IGNORE_CASE), "")
@@ -390,7 +412,6 @@ class LivePriceFetcher(
             .replace(Regex("\\s*at\\s+${Regex.escape(site.displayName)}.*$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        // Drop overly generic titles
         val lower = t.lowercase()
         if (lower == site.displayName.lowercase() || lower.startsWith("online shopping")) {
             return ""
@@ -401,7 +422,6 @@ class LivePriceFetcher(
     private fun parseJsonResult(rawEvalResult: String?): JSONObject? {
         if (rawEvalResult.isNullOrBlank() || rawEvalResult == "null") return null
         return try {
-            // evaluateJavascript returns a JSON-encoded string literal
             val unquoted = JSONArray("[$rawEvalResult]").optString(0)
             if (unquoted.isBlank()) null else JSONObject(unquoted)
         } catch (_: Exception) {
@@ -428,8 +448,10 @@ class LivePriceFetcher(
                 var reviewCount = revEl ? (revEl.innerText || revEl.textContent || '') : '';
                 var delivEl = document.querySelector('#mir-layout-DELIVERY_BLOCK, .delivery-info, [class*="delivery"]');
                 var delivery = delivEl ? (delivEl.innerText || '').split('\n')[0].trim().slice(0, 48) : '';
-                var sentiment = (document.body.innerText || '').slice(0, 12000);
-                return JSON.stringify({ title: title, price: price, rating: rating, reviewCount: reviewCount, delivery: delivery, sentiment: sentiment });
+                var offerEl = document.querySelector('#sopp_feature_div, .vsx-offers-desktop-lv__item, .XUp0Db, [class*="offer"], [class*="coupon"]');
+                var offers = offerEl ? (offerEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+                var sentiment = (document.body.innerText || '').slice(0, 14000);
+                return JSON.stringify({ title: title, price: price, rating: rating, reviewCount: reviewCount, delivery: delivery, offers: offers, sentiment: sentiment });
               } catch (e) {
                 return JSON.stringify({});
               }
@@ -455,7 +477,7 @@ class LivePriceFetcher(
                     rating: (rating || '').slice(0, 24),
                     reviewCount: (reviewCount || '').slice(0, 32),
                     delivery: (delivery || '').replace(/\s+/g, ' ').trim().slice(0, 48),
-                    snippet: (snippet || '').replace(/\s+/g, ' ').trim().slice(0, 280)
+                    snippet: (snippet || '').replace(/\s+/g, ' ').trim().slice(0, 420)
                   });
                 }
 
@@ -463,7 +485,7 @@ class LivePriceFetcher(
                 if ('$siteHint' === 'AMAZON') {
                   cards = document.querySelectorAll('[data-component-type="s-search-result"], .s-result-item[data-asin]');
                   cards.forEach(function(c) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var asin = c.getAttribute('data-asin');
                     if (!asin) return;
                     var t = c.querySelector('h2, .a-text-normal');
@@ -477,7 +499,7 @@ class LivePriceFetcher(
                 } else if ('$siteHint' === 'FLIPKART') {
                   cards = document.querySelectorAll('div[data-id], ._1AtVbE, .tUxRFH, .slAVV4, ._2kHMtA');
                   cards.forEach(function(c) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var t = c.querySelector('.KzDlHZ, .wjcEIp, ._4rR01T, .s1Q9rs, .WKTcLC, a[title]');
                     var p = c.querySelector('.Nx9bqj, ._30jeq3');
                     var a = c.querySelector('a[href*="/p/"], a[href]');
@@ -489,7 +511,7 @@ class LivePriceFetcher(
                 } else if ('$siteHint' === 'MYNTRA') {
                   cards = document.querySelectorAll('.product-base, li[class*="product"], a[href*="/buy"]');
                   cards.forEach(function(c) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var brand = c.querySelector('.product-brand');
                     var name = c.querySelector('.product-product');
                     var title = ((brand ? brand.innerText + ' ' : '') + (name ? name.innerText : '')).trim();
@@ -502,7 +524,7 @@ class LivePriceFetcher(
                 } else if ('$siteHint' === 'AJIO') {
                   cards = document.querySelectorAll('.item, .rilrtl-products-list__item, [class*="productCard"]');
                   cards.forEach(function(c) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var brand = c.querySelector('.brand');
                     var name = c.querySelector('.nameCls, .name');
                     var title = ((brand ? brand.innerText + ' ' : '') + (name ? name.innerText : '')).trim();
@@ -514,7 +536,7 @@ class LivePriceFetcher(
                 } else if ('$siteHint' === 'MEESHO') {
                   cards = document.querySelectorAll('[class*="ProductCard"], a[href*="/p/"]');
                   cards.forEach(function(c) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var t = c.querySelector('p, [class*="Title"], [class*="Name"]');
                     var p = c.querySelector('h5, [class*="Price"]');
                     var a = c.tagName === 'A' ? c : c.querySelector('a[href]');
@@ -522,10 +544,9 @@ class LivePriceFetcher(
                     if (t && p) push(t.innerText, p.innerText, a ? a.href : '', r ? r.innerText : '', '', 'Free delivery', c.innerText);
                   });
                 } else {
-                  // Croma, Reliance Digital, Vijay Sales
                   cards = document.querySelectorAll('.product-item, .cp-product, .sp__product, li.grid, .plp-card-container, .product-card, [class*="product-card"], [class*="productTile"]');
                   cards.forEach(function(c) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var t = c.querySelector('h3, h2, .product-title, .sp__name, .card-title, a[title]');
                     var p = c.querySelector('.amount, .new-price, .price, [class*="price"], [data-testid*="price"]');
                     var a = c.querySelector('a[href]');
@@ -536,11 +557,10 @@ class LivePriceFetcher(
                   });
                 }
 
-                // Generic fallback if site updated CSS classes
                 if (items.length === 0) {
                   var links = document.querySelectorAll('a[href]');
                   links.forEach(function(a) {
-                    if (items.length >= 10) return;
+                    if (items.length >= 12) return;
                     var txt = (a.innerText || '').trim();
                     var m = txt.match(/₹\s*[\d,]{2,8}/);
                     if (m && txt.length >= 12 && txt.length <= 260) {
@@ -552,7 +572,7 @@ class LivePriceFetcher(
                   });
                 }
 
-                var pageSentiment = (document.body ? document.body.innerText : '').slice(0, 8000);
+                var pageSentiment = (document.body ? document.body.innerText : '').slice(0, 10000);
                 return JSON.stringify({ items: items, pageSentiment: pageSentiment });
               } catch (e) {
                 return JSON.stringify({ items: [], pageSentiment: '' });

@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
 
 class DostPriceLogicTest {
 
@@ -56,12 +57,17 @@ class DostPriceLogicTest {
     }
 
     @Test
-    fun reviewExtractor_computesAccurateVerdicts() {
-        val mustBuy = ReviewExtractor.buildReview("4.4 out of 5 stars", "12,500+ reviews", "Great value for money and solid battery backup")
+    fun reviewExtractor_computesAccurateVerdictsAndFakeReviewAlert() {
+        val mustBuy = ReviewExtractor.buildReview("4.4 out of 5 stars", "12,400 reviews", "Great value for money and solid battery backup")
         assertNotNull(mustBuy)
         assertEquals(ReviewVerdict.MUST_BUY, mustBuy!!.verdict)
         assertEquals("4.4★", mustBuy.ratingText)
         assertTrue(mustBuy.pros.contains("Value for money"))
+        assertTrue(mustBuy.fakeReviewWarning.isEmpty())
+
+        val suspicious = ReviewExtractor.buildReview("4.8", "12 reviews", "Good quality")
+        assertNotNull(suspicious)
+        assertTrue(suspicious!!.fakeReviewWarning.contains("12 logo"))
 
         val decent = ReviewExtractor.buildReview("4.0", "850 ratings", "Good build")
         assertNotNull(decent)
@@ -74,23 +80,61 @@ class DostPriceLogicTest {
     }
 
     @Test
-    fun dostResponder_handlesSmallTalkWithoutSearch() {
+    fun productAdvisor_extractsReturnPolicyBankOffersAndCheaperVariants() {
+        val nonReturn = ProductAdvisor.extractReturnPolicyInfo("Item is Non-returnable | Flipkart Assured")
+        assertTrue(nonReturn.isNonReturnable)
+        assertTrue(nonReturn.trustBadges.contains("Assured"))
+
+        val replacement = ProductAdvisor.extractReturnPolicyInfo("7 Days Replacement • Prime")
+        assertFalse(replacement.isNonReturnable)
+        assertEquals("7 Days Replacement", replacement.policyLabel)
+        assertTrue(replacement.trustBadges.contains("Prime"))
+
+        val offer = ProductAdvisor.extractBankOfferHint("Special Deal: HDFC Bank ₹1,500 off on Credit Cards")
+        assertTrue(offer.contains("HDFC"))
+
+        val variant = ProductAdvisor.detectCheaperVariantHint(
+            chosenTitle = "Samsung Galaxy S24 5G Amber Yellow 256GB",
+            chosenPrice = 74999,
+            otherCandidates = listOf("Samsung Galaxy S24 5G Onyx Black 256GB" to 71999)
+        )
+        assertTrue(variant.contains("71,999"))
+    }
+
+    @Test
+    fun productAdvisor_detectsIndianSaleSeasonWindows() {
+        val diwali = Calendar.getInstance().apply { set(2026, Calendar.OCTOBER, 20) }
+        assertTrue(ProductAdvisor.getSaleSeasonHint(diwali).contains("Diwali"))
+
+        val republic = Calendar.getInstance().apply { set(2026, Calendar.JANUARY, 20) }
+        assertTrue(ProductAdvisor.getSaleSeasonHint(republic).contains("Republic Day"))
+
+        val regular = Calendar.getInstance().apply { set(2026, Calendar.MARCH, 10) }
+        assertTrue(ProductAdvisor.getSaleSeasonHint(regular).isEmpty())
+    }
+
+    @Test
+    fun dostResponder_handlesSmallTalkAndEnglishStyle() {
         assertNotNull(DostResponder.detectSmallTalkReply("Oye bhai, kya haal chal?"))
         assertNotNull(DostResponder.detectSmallTalkReply("shukriya bhai!"))
         assertNotNull(DostResponder.detectSmallTalkReply("ok"))
         assertNull(DostResponder.detectSmallTalkReply("Nike Air Force 1 check kr"))
         assertNull(DostResponder.detectSmallTalkReply("https://www.amazon.in/dp/B0CHX1W1S3"))
+
+        val enWelcome = DostResponder.welcomeMessage(DostStyle.ENGLISH)
+        assertTrue(enWelcome.contains("5 official stores"))
     }
 
     @Test
     fun dostResponder_formatsSmallPriceDiffAndSavings() {
         val p1 = ProductResult(StoreSite.FLIPKART, "Mi TV", 21899, "₹21,899", "https://www.flipkart.com/p/1", isLowest = true)
         val p2 = ProductResult(StoreSite.AMAZON, "Mi TV", 21950, "₹21,950", "https://www.amazon.in/dp/1")
-        val smallDiff = DostResponder.resultsSummary(listOf(p1, p2), "Mi TV")
+        val smallDiff = DostResponder.resultsSummary(listOf(p1, p2), DostStyle.HINGLISH)
         assertTrue(smallDiff.contains("lagbhag same hi rate"))
 
-        val p3 = ProductResult(StoreSite.CROMA, "Mi TV", 23499, "₹23,499", "https://www.croma.com/p/1")
-        val bigDiff = DostResponder.resultsSummary(listOf(p1, p3), "Mi TV")
+        val p3 = ProductResult(StoreSite.CROMA, "Mi TV", 23499, "₹23,499", "https://www.croma.com/p/1", bankOfferHint = "SBI ₹1,000 off")
+        val bigDiff = DostResponder.resultsSummary(listOf(p1, p3), DostStyle.HINGLISH)
         assertTrue(bigDiff.contains("Flipkart"))
+        assertTrue(bigDiff.contains("SBI ₹1,000 off"))
     }
 }

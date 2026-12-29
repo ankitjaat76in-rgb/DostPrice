@@ -6,13 +6,18 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,19 +25,28 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.switchmaterial.SwitchMaterial
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Dost Price — Zero-server, zero-storage, live Hinglish chat price & review advisor.
- * All chat messages live strictly in RAM and clear on close or when tapping "Clear Chat".
+ * Dost Price — Zero-server, live Hinglish chat-style price checker & smart shopping advisor.
+ * - Chat messages exist ONLY in RAM and clear on close or when tapping New Chat / Clear Chat.
+ * - Saved deals & preferences use strictly local SharedPreferences + JSONArray.
+ * - Includes Deal Runner mini-game while 5 parallel hidden WebViews fetch live prices.
  */
 class MainActivity : AppCompatActivity() {
 
+    private enum class AppTab { HOME, SAVED, SETTINGS }
+
     private lateinit var hiddenWebViewContainer: FrameLayout
     private lateinit var chatRecyclerView: RecyclerView
+    private lateinit var savedTabContainer: View
+    private lateinit var settingsTabContainer: View
+    private lateinit var inputBarWrapper: LinearLayout
+
     private lateinit var etMessage: EditText
     private lateinit var btnSend: ImageButton
     private lateinit var btnMic: ImageButton
@@ -40,13 +54,43 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var statusDot: View
 
+    // Bottom Navigation Views
+    private lateinit var navHome: LinearLayout
+    private lateinit var navNewChat: LinearLayout
+    private lateinit var navSaved: LinearLayout
+    private lateinit var navSettings: LinearLayout
+    private lateinit var ivNavHome: ImageView
+    private lateinit var tvNavHome: TextView
+    private lateinit var ivNavSaved: ImageView
+    private lateinit var tvNavSaved: TextView
+    private lateinit var ivNavSettings: ImageView
+    private lateinit var tvNavSettings: TextView
+
+    // Saved Tab Views
+    private lateinit var savedRecyclerView: RecyclerView
+    private lateinit var savedEmptyState: LinearLayout
+    private lateinit var savedAdapter: SavedDealsAdapter
+
+    // Settings Tab Views
+    private lateinit var rgDostStyle: RadioGroup
+    private lateinit var rbStyleHinglish: RadioButton
+    private lateinit var rbStyleEnglish: RadioButton
+    private lateinit var switchMiniGame: SwitchMaterial
+    private lateinit var btnClearAllSaved: TextView
+
+    private lateinit var savedStorage: SavedStorage
     private lateinit var adapter: ChatAdapter
     private lateinit var priceFetcher: LivePriceFetcher
 
-    // Strictly in-memory chat state — zero Room, SQLite, SharedPreferences, or files.
+    // Strictly in-memory chat state — zero Room, SQLite, or server storage.
     private val messages = mutableListOf<ChatMessage>()
+    private val pendingReadyResults = mutableMapOf<Long, ChatMessage.DostResults>()
+    private val gameInteractedForBubble = mutableSetOf<Long>()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val idCounter = AtomicLong(1L)
     private val timeFormat = SimpleDateFormat("hh:mm a", Locale.US)
+    private var activeTab = AppTab.HOME
+    private var activeSearchingBubbleId: Long? = null
 
     private val speechLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -57,6 +101,7 @@ class MainActivity : AppCompatActivity() {
                 ?.firstOrNull()
                 ?.trim()
             if (!spoken.isNullOrEmpty()) {
+                switchToTab(AppTab.HOME)
                 handleUserInput(spoken, isVoice = true)
             }
         }
@@ -66,27 +111,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        hiddenWebViewContainer = findViewById(R.id.hiddenWebViewContainer)
-        chatRecyclerView = findViewById(R.id.chatRecyclerView)
-        etMessage = findViewById(R.id.etMessage)
-        btnSend = findViewById(R.id.btnSend)
-        btnMic = findViewById(R.id.btnMic)
-        btnClearChat = findViewById(R.id.btnClearChat)
-        tvStatus = findViewById(R.id.tvStatus)
-        statusDot = findViewById(R.id.statusDot)
-
+        savedStorage = SavedStorage(this)
+        bindViews()
         priceFetcher = LivePriceFetcher(this, hiddenWebViewContainer)
 
-        adapter = ChatAdapter(
-            items = messages,
-            onBuyClick = { product -> openGenuineProductUrl(product.productUrl) },
-            onShareDealClick = { shareText -> shareDeal(shareText) }
-        )
-
-        chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
-            stackFromEnd = false
-        }
-        chatRecyclerView.adapter = adapter
+        setupChatList()
+        setupSavedTab()
+        setupSettingsTab()
+        setupBottomNav()
 
         btnSend.setOnClickListener { submitTypedMessage() }
         btnMic.setOnClickListener { startVoiceSearch() }
@@ -101,8 +133,161 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        switchToTab(AppTab.HOME)
         showWelcomeConversation()
         handleIncomingShareIntent(intent)
+    }
+
+    private fun bindViews() {
+        hiddenWebViewContainer = findViewById(R.id.hiddenWebViewContainer)
+        chatRecyclerView = findViewById(R.id.chatRecyclerView)
+        savedTabContainer = findViewById(R.id.savedTabContainer)
+        settingsTabContainer = findViewById(R.id.settingsTabContainer)
+        inputBarWrapper = findViewById(R.id.inputBarWrapper)
+
+        etMessage = findViewById(R.id.etMessage)
+        btnSend = findViewById(R.id.btnSend)
+        btnMic = findViewById(R.id.btnMic)
+        btnClearChat = findViewById(R.id.btnClearChat)
+        tvStatus = findViewById(R.id.tvStatus)
+        statusDot = findViewById(R.id.statusDot)
+
+        navHome = findViewById(R.id.navHome)
+        navNewChat = findViewById(R.id.navNewChat)
+        navSaved = findViewById(R.id.navSaved)
+        navSettings = findViewById(R.id.navSettings)
+        ivNavHome = findViewById(R.id.ivNavHome)
+        tvNavHome = findViewById(R.id.tvNavHome)
+        ivNavSaved = findViewById(R.id.ivNavSaved)
+        tvNavSaved = findViewById(R.id.tvNavSaved)
+        ivNavSettings = findViewById(R.id.ivNavSettings)
+        tvNavSettings = findViewById(R.id.tvNavSettings)
+
+        savedRecyclerView = savedTabContainer.findViewById(R.id.savedRecyclerView)
+        savedEmptyState = savedTabContainer.findViewById(R.id.savedEmptyState)
+
+        rgDostStyle = settingsTabContainer.findViewById(R.id.rgDostStyle)
+        rbStyleHinglish = settingsTabContainer.findViewById(R.id.rbStyleHinglish)
+        rbStyleEnglish = settingsTabContainer.findViewById(R.id.rbStyleEnglish)
+        switchMiniGame = settingsTabContainer.findViewById(R.id.switchMiniGame)
+        btnClearAllSaved = settingsTabContainer.findViewById(R.id.btnClearAllSaved)
+    }
+
+    private fun setupChatList() {
+        adapter = ChatAdapter(
+            items = messages,
+            savedStorage = savedStorage,
+            onBuyClick = { product -> openGenuineProductUrl(product.productUrl) },
+            onShareDealClick = { shareText -> shareDeal(shareText) },
+            onToggleSaveClick = { product, queryHint ->
+                val saved = savedStorage.toggleSave(product, queryHint)
+                val toastRes = if (saved) R.string.deal_saved_toast else R.string.deal_removed_toast
+                Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
+                if (activeTab == AppTab.SAVED) refreshSavedTab()
+            },
+            onViewReadyResultsClick = { bubbleId ->
+                revealPendingResults(bubbleId)
+            },
+            onGameInteracted = {
+                activeSearchingBubbleId?.let { gameInteractedForBubble.add(it) }
+            }
+        )
+
+        chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
+            stackFromEnd = false
+        }
+        chatRecyclerView.adapter = adapter
+    }
+
+    private fun setupSavedTab() {
+        savedAdapter = SavedDealsAdapter(
+            deals = mutableListOf(),
+            onCheckLiveClick = { deal ->
+                switchToTab(AppTab.HOME)
+                handleUserInput(deal.queryHint, isVoice = false)
+            },
+            onOpenLinkClick = { deal ->
+                openGenuineProductUrl(deal.productUrl)
+            },
+            onDeleteClick = { deal ->
+                savedStorage.removeDeal(deal.productUrl)
+                refreshSavedTab()
+                adapter.notifyDataSetChanged()
+                Toast.makeText(this, R.string.deal_removed_toast, Toast.LENGTH_SHORT).show()
+            }
+        )
+        savedRecyclerView.layoutManager = LinearLayoutManager(this)
+        savedRecyclerView.adapter = savedAdapter
+    }
+
+    private fun setupSettingsTab() {
+        if (savedStorage.dostStyle == DostStyle.ENGLISH) {
+            rbStyleEnglish.isChecked = true
+        } else {
+            rbStyleHinglish.isChecked = true
+        }
+        switchMiniGame.isChecked = savedStorage.isMiniGameEnabled
+
+        rgDostStyle.setOnCheckedChangeListener { _, checkedId ->
+            savedStorage.dostStyle = if (checkedId == R.id.rbStyleEnglish) {
+                DostStyle.ENGLISH
+            } else {
+                DostStyle.HINGLISH
+            }
+        }
+
+        switchMiniGame.setOnCheckedChangeListener { _, isChecked ->
+            savedStorage.isMiniGameEnabled = isChecked
+        }
+
+        btnClearAllSaved.setOnClickListener {
+            savedStorage.clearAllSavedDeals()
+            refreshSavedTab()
+            adapter.notifyDataSetChanged()
+            Toast.makeText(this, R.string.setting_saved_cleared, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setupBottomNav() {
+        navHome.setOnClickListener { switchToTab(AppTab.HOME) }
+        navNewChat.setOnClickListener {
+            // Action button: clears RAM chat, resets welcome message, stays on Home
+            clearChatAndReset()
+            switchToTab(AppTab.HOME)
+        }
+        navSaved.setOnClickListener {
+            refreshSavedTab()
+            switchToTab(AppTab.SAVED)
+        }
+        navSettings.setOnClickListener { switchToTab(AppTab.SETTINGS) }
+    }
+
+    private fun switchToTab(tab: AppTab) {
+        activeTab = tab
+        chatRecyclerView.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
+        inputBarWrapper.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
+        btnClearChat.visibility = if (tab == AppTab.HOME) View.VISIBLE else View.GONE
+        savedTabContainer.visibility = if (tab == AppTab.SAVED) View.VISIBLE else View.GONE
+        settingsTabContainer.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
+
+        val activeColor = ContextCompat.getColor(this, R.color.bubble_user)
+        val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
+
+        ivNavHome.imageTintList = ColorStateList.valueOf(if (tab == AppTab.HOME) activeColor else inactiveColor)
+        tvNavHome.setTextColor(if (tab == AppTab.HOME) activeColor else inactiveColor)
+
+        ivNavSaved.imageTintList = ColorStateList.valueOf(if (tab == AppTab.SAVED) activeColor else inactiveColor)
+        tvNavSaved.setTextColor(if (tab == AppTab.SAVED) activeColor else inactiveColor)
+
+        ivNavSettings.imageTintList = ColorStateList.valueOf(if (tab == AppTab.SETTINGS) activeColor else inactiveColor)
+        tvNavSettings.setTextColor(if (tab == AppTab.SETTINGS) activeColor else inactiveColor)
+    }
+
+    private fun refreshSavedTab() {
+        val list = savedStorage.getSavedDeals()
+        savedAdapter.replaceAll(list)
+        savedEmptyState.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        savedRecyclerView.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -112,20 +297,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         priceFetcher.destroy()
         messages.clear()
+        pendingReadyResults.clear()
         super.onDestroy()
     }
 
     private fun showWelcomeConversation() {
         messages.clear()
+        pendingReadyResults.clear()
+        gameInteractedForBubble.clear()
+        activeSearchingBubbleId = null
         messages.add(ChatMessage.DateHeader(nextId(), getString(R.string.today_label)))
-        messages.add(ChatMessage.DostText(nextId(), DostResponder.welcomeMessage(), currentTime()))
+        messages.add(
+            ChatMessage.DostText(
+                nextId(),
+                DostResponder.welcomeMessage(savedStorage.dostStyle),
+                currentTime()
+            )
+        )
         adapter.notifyDataSetChanged()
         setStatusReady()
     }
 
     private fun clearChatAndReset() {
+        mainHandler.removeCallbacksAndMessages(null)
         priceFetcher.cancelAll()
         showWelcomeConversation()
     }
@@ -153,19 +350,19 @@ class MainActivity : AppCompatActivity() {
     private fun handleIncomingShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: return
-        // Prevent re-processing on rotation
         intent.removeExtra(Intent.EXTRA_TEXT)
         if (sharedText.isNotEmpty()) {
+            switchToTab(AppTab.HOME)
             handleUserInput(sharedText, isVoice = false)
         }
     }
 
     private fun handleUserInput(rawText: String, isVoice: Boolean) {
+        val style = savedStorage.dostStyle
         val now = currentTime()
         val anyUrl = QueryParser.extractFirstUrl(rawText)
         val parsed = QueryParser.parse(rawText)
 
-        // Add user bubble immediately
         appendMessage(
             ChatMessage.UserText(
                 id = nextId(),
@@ -178,45 +375,53 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        // 1. Small talk check — never triggers WebView scrapes
-        val smallTalkReply = DostResponder.detectSmallTalkReply(rawText)
+        // 1. Casual small talk never triggers WebView scrapes
+        val smallTalkReply = DostResponder.detectSmallTalkReply(rawText, style)
         if (smallTalkReply != null && anyUrl == null) {
             appendMessage(ChatMessage.DostText(nextId(), smallTalkReply, currentTime()))
             return
         }
 
-        // 2. Reject non-official / sketchy URLs strictly
+        // 2. Reject non-official / third-party redirect URLs strictly
         if (anyUrl != null && parsed.extractedUrl == null) {
-            appendMessage(ChatMessage.DostText(nextId(), DostResponder.unsupportedLinkReply(), currentTime()))
+            appendMessage(
+                ChatMessage.DostText(nextId(), DostResponder.unsupportedLinkReply(style), currentTime())
+            )
             return
         }
 
         // 3. Direct official product URL flow
         if (parsed.extractedUrl != null) {
-            handleProductUrlSearch(parsed)
+            handleProductUrlSearch(parsed, style)
             return
         }
 
         // 4. Plain product query flow
         val cleanQuery = parsed.cleanedQuery.ifBlank { rawText.trim() }
         if (cleanQuery.length < 2) {
-            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(), currentTime()))
+            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
             return
         }
-        runFiveSiteLiveSearch(cleanQuery, parsed.targetSites, seedResult = null)
+        runFiveSiteLiveSearch(cleanQuery, parsed.targetSites, style, seedResult = null)
     }
 
-    private fun handleProductUrlSearch(parsed: ParsedQuery) {
+    private fun handleProductUrlSearch(parsed: ParsedQuery, style: DostStyle) {
         val url = parsed.extractedUrl ?: return
         val initialSites = parsed.targetSites
         val searchingId = nextId()
+        val showGame = savedStorage.isMiniGameEnabled
+        activeSearchingBubbleId = searchingId
         setStatusChecking()
 
         val initialText = if (parsed.cleanedQuery.isNotBlank()) {
-            DostResponder.linkIntroReply(parsed.urlSourceSite, parsed.cleanedQuery, initialSites)
+            DostResponder.linkIntroReply(parsed.urlSourceSite, parsed.cleanedQuery, initialSites, style)
         } else {
             val fromSite = parsed.urlSourceSite?.displayName ?: "official site"
-            "Oye, $fromSite ka link mil gaya! Product ka naam nikal ke baaki sites pe live check karta hoon…"
+            if (style == DostStyle.ENGLISH) {
+                "Got the $fromSite link! Extracting the product name and checking 5 stores live…"
+            } else {
+                "Oye, $fromSite ka link mil gaya! Product ka naam nikal ke baaki sites pe live check karta hoon…"
+            }
         }
 
         appendMessage(
@@ -225,11 +430,12 @@ class MainActivity : AppCompatActivity() {
                 text = initialText,
                 totalSites = initialSites.size,
                 completedSites = 0,
+                showMiniGame = showGame,
                 timestamp = currentTime()
             )
         )
 
-        priceFetcher.extractTitleFromProductUrl(url, object : LivePriceFetcher.LinkTitleCallback {
+        priceFetcher.extractTitleFromProductUrl(url, style, object : LivePriceFetcher.LinkTitleCallback {
             override fun onTitleExtracted(
                 cleanTitle: String?,
                 sourceSite: StoreSite?,
@@ -239,11 +445,12 @@ class MainActivity : AppCompatActivity() {
                     ?: parsed.cleanedQuery.takeIf { it.length >= 3 }
 
                 if (effectiveQuery == null) {
+                    activeSearchingBubbleId = null
                     replaceMessage(
                         searchingId,
                         ChatMessage.DostText(
                             id = searchingId,
-                            text = DostResponder.linkExtractionFailedReply(),
+                            text = DostResponder.linkExtractionFailedReply(style),
                             timestamp = currentTime()
                         )
                     )
@@ -257,14 +464,15 @@ class MainActivity : AppCompatActivity() {
                     searchingId,
                     ChatMessage.DostSearching(
                         id = searchingId,
-                        text = DostResponder.linkIntroReply(sourceSite, effectiveQuery, targetSites),
+                        text = DostResponder.linkIntroReply(sourceSite, effectiveQuery, targetSites, style),
                         totalSites = targetSites.size,
                         completedSites = if (pageResult != null) 1 else 0,
+                        showMiniGame = showGame,
                         timestamp = currentTime()
                     )
                 )
 
-                executeFetchIntoBubble(searchingId, effectiveQuery, targetSites, pageResult)
+                executeFetchIntoBubble(searchingId, effectiveQuery, targetSites, style, pageResult)
             }
         })
     }
@@ -272,31 +480,37 @@ class MainActivity : AppCompatActivity() {
     private fun runFiveSiteLiveSearch(
         query: String,
         sites: List<StoreSite>,
+        style: DostStyle,
         seedResult: ProductResult?
     ) {
         val searchingId = nextId()
+        val showGame = savedStorage.isMiniGameEnabled
+        activeSearchingBubbleId = searchingId
         setStatusChecking()
         appendMessage(
             ChatMessage.DostSearching(
                 id = searchingId,
-                text = DostResponder.searchingReply(sites),
+                text = DostResponder.searchingReply(sites, showGame = showGame, style = style),
                 totalSites = sites.size,
                 completedSites = 0,
+                showMiniGame = showGame,
                 timestamp = currentTime()
             )
         )
-        executeFetchIntoBubble(searchingId, query, sites, seedResult)
+        executeFetchIntoBubble(searchingId, query, sites, style, seedResult)
     }
 
     private fun executeFetchIntoBubble(
         bubbleId: Long,
         query: String,
         sites: List<StoreSite>,
+        style: DostStyle,
         seedResult: ProductResult?
     ) {
         priceFetcher.fetchPrices(
             query = query,
             sites = sites,
+            style = style,
             seedResult = seedResult,
             callback = object : LivePriceFetcher.FetchCallback {
                 override fun onSiteProgress(
@@ -318,30 +532,65 @@ class MainActivity : AppCompatActivity() {
                     failedSites: List<StoreSite>
                 ) {
                     setStatusReady()
-                    val summary = DostResponder.resultsSummary(results, query)
-                    val failedNote = DostResponder.failedSitesNote(failedSites)
+                    val summary = DostResponder.resultsSummary(results, style)
+                    val advisorNote = DostResponder.buildAdvisorNote(results, style)
+                    val failedNote = DostResponder.failedSitesNote(failedSites, style)
                     val shareText = DostResponder.formatShareDealText(query, results)
 
-                    replaceMessage(
-                        bubbleId,
-                        ChatMessage.DostResults(
-                            id = bubbleId,
-                            summaryText = summary,
-                            queryTitle = query,
-                            results = results,
-                            failedSiteNote = failedNote,
-                            shareText = shareText,
-                            timestamp = currentTime()
-                        )
+                    val resultMsg = ChatMessage.DostResults(
+                        id = bubbleId,
+                        summaryText = summary,
+                        advisorNote = advisorNote,
+                        queryTitle = query,
+                        results = results,
+                        failedSiteNote = failedNote,
+                        shareText = shareText,
+                        timestamp = currentTime()
                     )
+
+                    val idx = messages.indexOfFirst { it.id == bubbleId }
+                    val current = if (idx != -1) messages[idx] as? ChatMessage.DostSearching else null
+
+                    if (current != null && current.showMiniGame) {
+                        // Do NOT abruptly kill the game! Show bright green clickable banner below it.
+                        pendingReadyResults[bubbleId] = resultMsg
+                        val banner = if (style == DostStyle.ENGLISH) {
+                            getString(R.string.results_ready_btn_en)
+                        } else {
+                            getString(R.string.results_ready_btn)
+                        }
+                        messages[idx] = current.copy(
+                            completedSites = current.totalSites,
+                            resultsReady = true,
+                            readyBannerText = banner
+                        )
+                        adapter.notifyItemChanged(idx)
+                        chatRecyclerView.scrollToPosition(idx)
+
+                        // If user hasn't interacted with the game, smoothly reveal results after 1.1s
+                        mainHandler.postDelayed({
+                            if (pendingReadyResults.containsKey(bubbleId) &&
+                                bubbleId !in gameInteractedForBubble
+                            ) {
+                                revealPendingResults(bubbleId)
+                            }
+                        }, 1100L)
+                    } else {
+                        activeSearchingBubbleId = null
+                        replaceMessage(bubbleId, resultMsg)
+                    }
                 }
             }
         )
     }
 
-    /**
-     * Opens ONLY verified official Indian retail URLs via standard ACTION_VIEW intent.
-     */
+    private fun revealPendingResults(bubbleId: Long) {
+        val ready = pendingReadyResults.remove(bubbleId) ?: return
+        gameInteractedForBubble.remove(bubbleId)
+        if (activeSearchingBubbleId == bubbleId) activeSearchingBubbleId = null
+        replaceMessage(bubbleId, ready)
+    }
+
     private fun openGenuineProductUrl(rawUrl: String) {
         val safeUrl = QueryParser.sanitizeOfficialUrl(rawUrl)
         if (safeUrl == null) {

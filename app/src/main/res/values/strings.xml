@@ -18,4 +18,41 @@
     <string name="cd_send">Send message</string>
     <string name="cd_mic">Voice search</string>
     <string name="cd_clear">Clear chat</string>
+    <string name="cd_bookmark">Save deal</string>
+    <string name="cd_delete_saved">Delete saved deal</string>
+
+    <!-- Bottom Nav Tabs -->
+    <string name="nav_home">Home</string>
+    <string name="nav_new_chat">New Chat</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Deal Runner Mini-Game -->
+    <string name="game_caption">Ruk bhai, 5 sites pe rate nikal raha hoon… tab tak ye khel le! (Tap to Jump)</string>
+    <string name="game_caption_en">Checking 5 sites live… play this while you wait! (Tap to Jump)</string>
+    <string name="results_ready_btn">Rate aa gaye bhai! Result dekh \u2192</string>
+    <string name="results_ready_btn_en">Prices are ready! View Results \u2192</string>
+
+    <!-- Saved Deals -->
+    <string name="saved_title">Saved Deals</string>
+    <string name="saved_subtitle">Stored locally on this phone only</string>
+    <string name="saved_empty">Abhi koi deal save nahi ki hai bhai.\nPrice card pe bookmark icon tap karke save kar le!</string>
+    <string name="check_live_again">Check Live Again</string>
+    <string name="open_link">Open Link</string>
+    <string name="deal_saved_toast">Deal saved locally!</string>
+    <string name="deal_removed_toast">Removed from Saved Deals.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Local preferences only • Zero server</string>
+    <string name="setting_dost_style">Dost Style</string>
+    <string name="setting_style_hinglish">Hinglish (Default)</string>
+    <string name="setting_style_english">Simple English</string>
+    <string name="setting_mini_game">Loading Mini-Game (Deal Runner)</string>
+    <string name="setting_mini_game_desc">Play tap-to-jump Deal Runner while 5 sites load live</string>
+    <string name="setting_clear_saved">Clear All Saved Deals</string>
+    <string name="setting_clear_saved_desc">Remove all bookmarked products from this device</string>
+    <string name="setting_saved_cleared">All saved deals cleared!</string>
+    <string name="setting_about_title">About &amp; Transparency</string>
+    <string name="setting_about_body">Dost Price runs 100% on your device with zero servers, zero accounts, and zero databases. Chat messages exist only in RAM and clear when the app closes or when you tap New Chat. Saved deals and preferences stay strictly in local SharedPreferences on your phone.\n\nPartner links open official store domains (amazon.in, flipkart.com, myntra.com, ajio.com, meesho.com, croma.com, reliancedigital.in, vijaysales.com) directly and may earn a small commission at no extra cost to you.</string>
 </resources>

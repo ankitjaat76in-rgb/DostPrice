@@ -9,7 +9,7 @@
     android:orientation="vertical"
     android:padding="12dp">
 
-    <!-- Store Header Row: Icon + Store Name + Price -->
+    <!-- Store Header Row: Icon + Store Name + Price + Bookmark Icon -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -44,10 +44,21 @@
             android:id="@+id/tvPrice"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
             android:textColor="@color/text_white"
             android:textSize="16sp"
             android:textStyle="bold"
             tools:text="₹1,14,999" />
+
+        <ImageButton
+            android:id="@+id/btnBookmark"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_bookmark"
+            android:padding="4dp"
+            android:src="@drawable/ic_bookmark"
+            android:tint="@color/text_secondary" />
     </LinearLayout>
 
     <!-- Product Title -->
@@ -55,26 +66,63 @@
         android:id="@+id/tvProductTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:lineSpacingExtra="1dp"
         android:maxLines="2"
         android:textColor="@color/text_secondary"
         android:textSize="12.5sp"
-        tools:text="iPhone 18 Pro (128 GB, Natural Titanium)" />
+        tools:text="iPhone 16 Pro (128 GB, Natural Titanium)" />
 
-    <!-- Optional Delivery Hint -->
+    <!-- Optional Bank Offer / Coupon Hint -->
+    <TextView
+        android:id="@+id/tvBankOffer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:background="@drawable/bg_bank_offer"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4dp"
+        android:textColor="#79C0FF"
+        android:textSize="11sp"
+        android:visibility="gone"
+        tools:text="Bank Offer: HDFC/SBI ₹1,500 instant off"
+        tools:visibility="visible" />
+
+    <!-- Optional Delivery & Trust Badges Row -->
     <TextView
         android:id="@+id/tvDeliveryHint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/badge_lowest_text"
         android:textSize="11sp"
         android:visibility="gone"
-        tools:text="Free delivery by tomorrow"
+        tools:text="Free delivery by tomorrow • Assured"
+        tools:visibility="visible" />
+
+    <!-- Non-Returnable / Return Policy Alert -->
+    <TextView
+        android:id="@+id/tvReturnPolicyAlert"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:background="@drawable/bg_alert_nonreturn"
+        android:paddingStart="8dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="3dp"
+        android:textColor="@color/verdict_avoid_text"
+        android:textSize="10.5sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:text="⚠ Non-returnable"
         tools:visibility="visible" />
 
     <!-- Review & Verdict Section ("Log Kya Bol Rahe Hain") -->
@@ -109,7 +157,7 @@
                 android:layout_marginStart="5dp"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp"
-                tools:text="(12,500+ reviews)" />
+                tools:text="(12,400 reviews)" />
 
             <View
                 android:layout_width="0dp"
@@ -128,7 +176,7 @@
                 android:textColor="@color/verdict_must_buy_text"
                 android:textSize="10.5sp"
                 android:textStyle="bold"
-                tools:text="Le Le Bhai! 🔥" />
+                tools:text="Le Le Bhai! (Must Buy)" />
         </LinearLayout>
 
         <TextView
@@ -141,11 +189,28 @@
             android:textSize="11.5sp"
             tools:text="Bhai log deewane hain iske, 4.4★ rating hai! Value for money bol rahe hain sab." />
 
+        <!-- Fake Review / Paid Rating Alert (rating >= 4.5 && count < 25) -->
+        <TextView
+            android:id="@+id/tvFakeReviewAlert"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_alert_fake_review"
+            android:paddingStart="8dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp"
+            android:textColor="@color/verdict_decent_text"
+            android:textSize="10.5sp"
+            android:visibility="gone"
+            tools:text="Rating to high hai par sirf 12 logo ne review diya hai, thoda soch ke lena!"
+            tools:visibility="visible" />
+
         <TextView
             android:id="@+id/tvProsCons"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="3dp"
             android:lineSpacingExtra="1dp"
             android:textColor="@color/text_secondary"
             android:textSize="11sp"

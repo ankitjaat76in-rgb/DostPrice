@@ -12,6 +12,7 @@ import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -19,8 +20,12 @@ import androidx.recyclerview.widget.RecyclerView
 
 class ChatAdapter(
     private val items: MutableList<ChatMessage>,
+    private val savedStorage: SavedStorage,
     private val onBuyClick: (ProductResult) -> Unit,
-    private val onShareDealClick: (String) -> Unit
+    private val onShareDealClick: (String) -> Unit,
+    private val onToggleSaveClick: (ProductResult, String) -> Unit,
+    private val onViewReadyResultsClick: (Long) -> Unit,
+    private val onGameInteracted: () -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
@@ -55,14 +60,18 @@ class ChatAdapter(
             is ChatMessage.DateHeader -> (holder as DateViewHolder).bind(msg)
             is ChatMessage.UserText -> (holder as UserViewHolder).bind(msg)
             is ChatMessage.DostText -> (holder as DostViewHolder).bindText(msg)
-            is ChatMessage.DostSearching -> (holder as DostViewHolder).bindSearching(msg)
-            is ChatMessage.DostResults -> (holder as DostViewHolder).bindResults(msg, onBuyClick, onShareDealClick)
+            is ChatMessage.DostSearching -> (holder as DostViewHolder).bindSearching(
+                msg, savedStorage, onViewReadyResultsClick, onGameInteracted
+            )
+            is ChatMessage.DostResults -> (holder as DostViewHolder).bindResults(
+                msg, savedStorage, onBuyClick, onShareDealClick, onToggleSaveClick
+            )
         }
     }
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         if (holder is DostViewHolder) {
-            holder.stopTypingAnimation()
+            holder.stopAnimations()
         }
         super.onViewRecycled(holder)
     }
@@ -104,7 +113,11 @@ class ChatAdapter(
         private val dot3: View = itemView.findViewById(R.id.typingDot3)
         private val tvSearchProgress: TextView = itemView.findViewById(R.id.tvSearchProgress)
         private val tvMessage: TextView = itemView.findViewById(R.id.tvDostMessage)
+        private val loadingGameContainer: View = itemView.findViewById(R.id.includedLoadingGame)
+        private val dealRunnerView: DealRunnerView = loadingGameContainer.findViewById(R.id.dealRunnerView)
+        private val btnViewReadyResults: TextView = loadingGameContainer.findViewById(R.id.btnViewReadyResults)
         private val priceCardsContainer: LinearLayout = itemView.findViewById(R.id.priceCardsContainer)
+        private val tvAdvisorNote: TextView = itemView.findViewById(R.id.tvAdvisorNote)
         private val tvFailedNote: TextView = itemView.findViewById(R.id.tvFailedNote)
         private val btnShareDeal: LinearLayout = itemView.findViewById(R.id.btnShareDeal)
         private val tvTypingFooter: TextView = itemView.findViewById(R.id.tvTypingFooter)
@@ -113,10 +126,12 @@ class ChatAdapter(
         private var typingAnimator: AnimatorSet? = null
 
         fun bindText(msg: ChatMessage.DostText) {
-            stopTypingAnimation()
+            stopAnimations()
             typingContainer.visibility = View.GONE
+            loadingGameContainer.visibility = View.GONE
             priceCardsContainer.visibility = View.GONE
             priceCardsContainer.removeAllViews()
+            tvAdvisorNote.visibility = View.GONE
             tvFailedNote.visibility = View.GONE
             btnShareDeal.visibility = View.GONE
             tvTypingFooter.visibility = View.GONE
@@ -125,28 +140,72 @@ class ChatAdapter(
             tvTime.text = msg.timestamp
         }
 
-        fun bindSearching(msg: ChatMessage.DostSearching) {
+        fun bindSearching(
+            msg: ChatMessage.DostSearching,
+            savedStorage: SavedStorage,
+            onViewReadyResultsClick: (Long) -> Unit,
+            onGameInteracted: () -> Unit
+        ) {
             priceCardsContainer.visibility = View.GONE
             priceCardsContainer.removeAllViews()
+            tvAdvisorNote.visibility = View.GONE
             tvFailedNote.visibility = View.GONE
             btnShareDeal.visibility = View.GONE
 
             typingContainer.visibility = View.VISIBLE
-            tvTypingFooter.visibility = View.VISIBLE
+            tvTypingFooter.visibility = if (msg.resultsReady) View.GONE else View.VISIBLE
             tvSearchProgress.text = "${msg.completedSites}/${msg.totalSites} sites checked"
             tvMessage.text = renderBoldMarkdown(msg.text)
             tvTime.text = msg.timestamp
 
-            startTypingAnimation()
+            if (msg.resultsReady) {
+                stopTypingAnimation()
+            } else {
+                startTypingAnimation()
+            }
+
+            if (msg.showMiniGame) {
+                loadingGameContainer.visibility = View.VISIBLE
+                dealRunnerView.setBestScore(savedStorage.dealRunnerBestScore)
+                dealRunnerView.scoreListener = object : DealRunnerView.ScoreListener {
+                    override fun onNewBestScore(bestScore: Int) {
+                        savedStorage.dealRunnerBestScore = bestScore
+                    }
+
+                    override fun onUserInteracted() {
+                        onGameInteracted()
+                    }
+                }
+                dealRunnerView.startOrResume()
+
+                if (msg.resultsReady) {
+                    btnViewReadyResults.visibility = View.VISIBLE
+                    btnViewReadyResults.text = msg.readyBannerText.ifBlank {
+                        itemView.context.getString(R.string.results_ready_btn)
+                    }
+                    btnViewReadyResults.setOnClickListener {
+                        dealRunnerView.pauseGame()
+                        onViewReadyResultsClick(msg.id)
+                    }
+                } else {
+                    btnViewReadyResults.visibility = View.GONE
+                }
+            } else {
+                dealRunnerView.pauseGame()
+                loadingGameContainer.visibility = View.GONE
+            }
         }
 
         fun bindResults(
             msg: ChatMessage.DostResults,
+            savedStorage: SavedStorage,
             onBuyClick: (ProductResult) -> Unit,
-            onShareDealClick: (String) -> Unit
+            onShareDealClick: (String) -> Unit,
+            onToggleSaveClick: (ProductResult, String) -> Unit
         ) {
-            stopTypingAnimation()
+            stopAnimations()
             typingContainer.visibility = View.GONE
+            loadingGameContainer.visibility = View.GONE
             tvTypingFooter.visibility = View.GONE
 
             tvMessage.text = renderBoldMarkdown(msg.summaryText)
@@ -158,7 +217,15 @@ class ChatAdapter(
                 val inflater = LayoutInflater.from(itemView.context)
                 msg.results.forEachIndexed { index, result ->
                     val card = inflater.inflate(R.layout.item_price_card, priceCardsContainer, false)
-                    bindPriceCard(card, result, index == msg.results.lastIndex, onBuyClick)
+                    bindPriceCard(
+                        card = card,
+                        result = result,
+                        queryHint = msg.queryTitle,
+                        isLast = (index == msg.results.lastIndex),
+                        savedStorage = savedStorage,
+                        onBuyClick = onBuyClick,
+                        onToggleSaveClick = onToggleSaveClick
+                    )
                     priceCardsContainer.addView(card)
                 }
 
@@ -167,6 +234,13 @@ class ChatAdapter(
             } else {
                 priceCardsContainer.visibility = View.GONE
                 btnShareDeal.visibility = View.GONE
+            }
+
+            if (msg.advisorNote.isNotBlank()) {
+                tvAdvisorNote.visibility = View.VISIBLE
+                tvAdvisorNote.text = msg.advisorNote
+            } else {
+                tvAdvisorNote.visibility = View.GONE
             }
 
             if (msg.failedSiteNote.isNotBlank()) {
@@ -180,21 +254,28 @@ class ChatAdapter(
         private fun bindPriceCard(
             card: View,
             result: ProductResult,
+            queryHint: String,
             isLast: Boolean,
-            onBuyClick: (ProductResult) -> Unit
+            savedStorage: SavedStorage,
+            onBuyClick: (ProductResult) -> Unit,
+            onToggleSaveClick: (ProductResult, String) -> Unit
         ) {
             val ctx = card.context
             val root = card.findViewById<LinearLayout>(R.id.priceCardRoot)
             val tvStoreBadge = card.findViewById<TextView>(R.id.tvStoreBadge)
             val tvStoreName = card.findViewById<TextView>(R.id.tvStoreName)
             val tvPrice = card.findViewById<TextView>(R.id.tvPrice)
+            val btnBookmark = card.findViewById<ImageButton>(R.id.btnBookmark)
             val tvProductTitle = card.findViewById<TextView>(R.id.tvProductTitle)
+            val tvBankOffer = card.findViewById<TextView>(R.id.tvBankOffer)
             val tvDeliveryHint = card.findViewById<TextView>(R.id.tvDeliveryHint)
+            val tvReturnPolicyAlert = card.findViewById<TextView>(R.id.tvReturnPolicyAlert)
             val reviewSection = card.findViewById<LinearLayout>(R.id.reviewSection)
             val tvRating = card.findViewById<TextView>(R.id.tvRating)
             val tvReviewCount = card.findViewById<TextView>(R.id.tvReviewCount)
             val tvVerdictBadge = card.findViewById<TextView>(R.id.tvVerdictBadge)
             val tvVerdictSummary = card.findViewById<TextView>(R.id.tvVerdictSummary)
+            val tvFakeReviewAlert = card.findViewById<TextView>(R.id.tvFakeReviewAlert)
             val tvProsCons = card.findViewById<TextView>(R.id.tvProsCons)
             val tvLowestBadge = card.findViewById<TextView>(R.id.tvLowestBadge)
             val btnBuy = card.findViewById<TextView>(R.id.btnBuy)
@@ -226,14 +307,54 @@ class ChatAdapter(
             tvPrice.text = result.priceFormatted
             tvProductTitle.text = result.title
 
-            if (result.deliveryHint.isNotBlank()) {
+            // Bookmark icon state
+            fun renderBookmark(isSaved: Boolean) {
+                btnBookmark.setImageResource(
+                    if (isSaved) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
+                )
+                btnBookmark.imageTintList = android.content.res.ColorStateList.valueOf(
+                    ContextCompat.getColor(
+                        ctx,
+                        if (isSaved) R.color.bubble_user else R.color.text_secondary
+                    )
+                )
+            }
+            renderBookmark(savedStorage.isSaved(result.productUrl))
+            btnBookmark.setOnClickListener {
+                onToggleSaveClick(result, queryHint)
+                renderBookmark(savedStorage.isSaved(result.productUrl))
+            }
+
+            // Bank Offer / Coupon hint
+            if (result.bankOfferHint.isNotBlank()) {
+                tvBankOffer.visibility = View.VISIBLE
+                tvBankOffer.text = "\uD83C\uDFE6 ${result.bankOfferHint}"
+            } else {
+                tvBankOffer.visibility = View.GONE
+            }
+
+            // Delivery + Trust badges (Assured / Prime / Replacement)
+            val metaParts = buildList {
+                if (result.deliveryHint.isNotBlank()) add(result.deliveryHint)
+                if (!result.isNonReturnable && result.returnPolicyLabel.isNotBlank()) add(result.returnPolicyLabel)
+                addAll(result.trustBadges)
+            }
+            if (metaParts.isNotEmpty()) {
                 tvDeliveryHint.visibility = View.VISIBLE
-                tvDeliveryHint.text = result.deliveryHint
+                tvDeliveryHint.text = metaParts.joinToString(" • ")
             } else {
                 tvDeliveryHint.visibility = View.GONE
             }
 
-            // Live Review & "Log Kya Bol Rahe Hain" Verdict
+            // Prominent Red Alert for Non-returnable products
+            if (result.isNonReturnable) {
+                tvReturnPolicyAlert.visibility = View.VISIBLE
+                tvReturnPolicyAlert.text = "\u26A0 Non-returnable — soch samajh ke order karna!"
+            } else {
+                tvReturnPolicyAlert.visibility = View.GONE
+            }
+
+            // Live Review & Verdict
             val review = result.review
             if (review != null && (review.ratingText.isNotEmpty() || review.verdictSummary.isNotEmpty())) {
                 reviewSection.visibility = View.VISIBLE
@@ -242,32 +363,38 @@ class ChatAdapter(
                 tvReviewCount.text = if (review.reviewCount.isNotEmpty()) "(${review.reviewCount})" else ""
                 tvReviewCount.visibility = if (review.reviewCount.isNotEmpty()) View.VISIBLE else View.GONE
 
+                val useEnglish = savedStorage.dostStyle == DostStyle.ENGLISH
                 when (review.verdict) {
                     ReviewVerdict.MUST_BUY -> {
                         tvVerdictBadge.visibility = View.VISIBLE
-                        tvVerdictBadge.text = review.verdict.badgeLabel
+                        tvVerdictBadge.text = if (useEnglish) review.verdict.englishLabel else review.verdict.badgeLabel
                         tvVerdictBadge.setBackgroundResource(R.drawable.bg_verdict_must_buy)
                         tvVerdictBadge.setTextColor(ContextCompat.getColor(ctx, R.color.verdict_must_buy_text))
                     }
                     ReviewVerdict.DECENT -> {
                         tvVerdictBadge.visibility = View.VISIBLE
-                        tvVerdictBadge.text = review.verdict.badgeLabel
+                        tvVerdictBadge.text = if (useEnglish) review.verdict.englishLabel else review.verdict.badgeLabel
                         tvVerdictBadge.setBackgroundResource(R.drawable.bg_verdict_decent)
                         tvVerdictBadge.setTextColor(ContextCompat.getColor(ctx, R.color.verdict_decent_text))
                     }
                     ReviewVerdict.AVOID -> {
                         tvVerdictBadge.visibility = View.VISIBLE
-                        tvVerdictBadge.text = review.verdict.badgeLabel
+                        tvVerdictBadge.text = if (useEnglish) review.verdict.englishLabel else review.verdict.badgeLabel
                         tvVerdictBadge.setBackgroundResource(R.drawable.bg_verdict_avoid)
                         tvVerdictBadge.setTextColor(ContextCompat.getColor(ctx, R.color.verdict_avoid_text))
                     }
-                    ReviewVerdict.UNKNOWN -> {
-                        tvVerdictBadge.visibility = View.GONE
-                    }
+                    ReviewVerdict.UNKNOWN -> tvVerdictBadge.visibility = View.GONE
                 }
 
                 tvVerdictSummary.text = review.verdictSummary
                 tvVerdictSummary.visibility = if (review.verdictSummary.isNotEmpty()) View.VISIBLE else View.GONE
+
+                if (review.fakeReviewWarning.isNotBlank()) {
+                    tvFakeReviewAlert.visibility = View.VISIBLE
+                    tvFakeReviewAlert.text = "\u26A0 ${review.fakeReviewWarning}"
+                } else {
+                    tvFakeReviewAlert.visibility = View.GONE
+                }
 
                 val bullets = buildList {
                     if (review.pros.isNotEmpty()) add("\u2713 " + review.pros.joinToString(", "))
@@ -323,7 +450,7 @@ class ChatAdapter(
             }
         }
 
-        fun stopTypingAnimation() {
+        private fun stopTypingAnimation() {
             typingAnimator?.cancel()
             typingAnimator = null
             dot1.alpha = 1f
@@ -331,9 +458,11 @@ class ChatAdapter(
             dot3.alpha = 1f
         }
 
-        /**
-         * Renders lightweight **bold** markers from DostResponder templates cleanly.
-         */
+        fun stopAnimations() {
+            stopTypingAnimation()
+            dealRunnerView.pauseGame()
+        }
+
         private fun renderBoldMarkdown(raw: String): CharSequence {
             val builder = SpannableStringBuilder()
             var index = 0
