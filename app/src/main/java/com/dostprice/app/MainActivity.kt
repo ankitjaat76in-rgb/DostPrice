@@ -37,13 +37,12 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * AskAnything — Zero-server, OLED Dark Mode Android assistant.
- * - Clean 56dp centered top bar sitting strictly below the system status bar
- * - Edge-to-edge IME window insets: hides bottom nav & pushes input bar cleanly above keyboard
- * - Safe try/catch initialization guards for WindowInsets, SavedStorage, and WebView engines
- * - Welcome card with 12 clickable #hashtag feature chips
- * - Mode B: 5-site live shopping price, review & return-policy checker
- * - Mode C: Direct Wikipedia REST API -> DuckDuckGo Instant Answer API -> WebView fallback
+ * AskAnything — Single-purpose, zero-server, OLED Dark Mode Android app.
+ * Whatever the user types, says, taps, or shares goes straight to MultiSourceWebAnswerer:
+ *   1. Wikipedia REST Summary API (exact extract)
+ *   2. DuckDuckGo Instant Answer JSON API (exact AbstractText / RelatedTopics)
+ *   3. Single hidden WebView fallback on DuckDuckGo HTML (.result__snippet)
+ * Zero smart routing, zero category guessing, zero Amazon/Flipkart/Croma WebViews.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -89,7 +88,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var savedStorage: SavedStorage
     private lateinit var adapter: ChatAdapter
-    private var priceFetcher: LivePriceFetcher? = null
     private var webAnswerer: MultiSourceWebAnswerer? = null
 
     // Strictly in-memory chat state — zero Room, SQLite, or server storage.
@@ -129,23 +127,13 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
-        savedStorage = try {
-            SavedStorage(this)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            SavedStorage(applicationContext)
-        }
+        savedStorage = SavedStorage(this)
 
         bindViews()
         applyEdgeToEdgeImeInsets()
 
         val webContainer = hiddenWebViewContainer
         if (webContainer != null) {
-            try {
-                priceFetcher = LivePriceFetcher(this, webContainer)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
             try {
                 webAnswerer = MultiSourceWebAnswerer(this, webContainer)
             } catch (e: Exception) {
@@ -293,11 +281,7 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        handleUserInput(
-            rawText = feature.promptQuery,
-            isVoice = false,
-            forcedMode = feature.forcedMode
-        )
+        handleUserInput(rawText = feature.promptQuery, isVoice = false)
     }
 
     private fun setupSavedTab() {
@@ -305,7 +289,7 @@ class MainActivity : AppCompatActivity() {
             deals = mutableListOf(),
             onCheckLiveClick = { deal ->
                 switchToTab(AppTab.HOME)
-                handleUserInput(deal.queryHint, isVoice = false, forcedMode = QueryMode.SHOPPING)
+                handleUserInput(deal.queryHint, isVoice = false)
             },
             onOpenLinkClick = { deal ->
                 openGenuineProductUrl(deal.productUrl)
@@ -399,7 +383,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         try {
-            priceFetcher?.destroy()
             webAnswerer?.destroy()
         } catch (e: Exception) {
             e.printStackTrace()
@@ -429,7 +412,6 @@ class MainActivity : AppCompatActivity() {
     private fun clearChatAndReset() {
         mainHandler.removeCallbacksAndMessages(null)
         try {
-            priceFetcher?.cancelAll()
             webAnswerer?.cancelAll()
         } catch (e: Exception) {
             e.printStackTrace()
@@ -468,71 +450,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleUserInput(
-        rawText: String,
-        isVoice: Boolean,
-        forcedMode: QueryMode? = null
-    ) {
-        val style = savedStorage.dostStyle
-        val anyUrl = QueryParser.extractFirstUrl(rawText)
-        val parsed = QueryParser.parse(rawText)
-        val effectiveMode = forcedMode ?: parsed.mode
+    /**
+     * Single-purpose handler: NO Mode A / B / C classification, NO shopping WebViews,
+     * NO "0/5 sites checked". Every query fetches directly from Wikipedia -> DuckDuckGo API ->
+     * DuckDuckGo HTML fallback snippet.
+     */
+    private fun handleUserInput(rawText: String, isVoice: Boolean) {
+        val query = rawText.trim()
+        if (query.isEmpty()) return
 
+        val style = savedStorage.dostStyle
         appendMessage(
             ChatMessage.UserText(
                 id = nextId(),
-                text = rawText,
+                text = query,
                 timestamp = currentTime(),
-                isVoice = isVoice,
-                sharedTitle = parsed.cleanedQuery.ifBlank { null },
-                sharedSiteName = parsed.urlSourceSite?.displayName,
-                sharedUrl = parsed.extractedUrl
+                isVoice = isVoice
             )
         )
 
-        if (anyUrl != null && parsed.extractedUrl == null) {
+        val answerer = webAnswerer
+        if (answerer == null) {
             appendMessage(
-                ChatMessage.DostText(nextId(), DostResponder.unsupportedLinkReply(style), currentTime())
+                ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime())
             )
             return
         }
 
-        when (effectiveMode) {
-            QueryMode.SMALL_TALK -> {
-                val reply = DostResponder.detectSmallTalkReply(rawText, style)
-                    ?: DostResponder.welcomeMessage(style)
-                appendMessage(ChatMessage.DostText(nextId(), reply, currentTime()))
-            }
-
-            QueryMode.WEB_QUESTION -> {
-                runMultiSourceWebAnswer(rawText.trim(), style)
-            }
-
-            QueryMode.SHOPPING -> {
-                if (parsed.extractedUrl != null) {
-                    handleProductUrlSearch(parsed, style)
-                } else {
-                    val cleanQuery = parsed.cleanedQuery.ifBlank { rawText.trim() }
-                    if (cleanQuery.length < 2) {
-                        appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
-                    } else {
-                        runFiveSiteLiveSearch(cleanQuery, parsed.targetSites, style, seedResult = null)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun runMultiSourceWebAnswer(question: String, style: DostStyle) {
-        val answerer = webAnswerer
-        if (answerer == null) {
-            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
-            return
-        }
-
-        priceFetcher?.cancelAll()
         answerer.cancelAll()
-
         val searchingId = nextId()
         val showGame = savedStorage.isMiniGameEnabled
         activeSearchingBubbleId = searchingId
@@ -540,31 +485,17 @@ class MainActivity : AppCompatActivity() {
         appendMessage(
             ChatMessage.DostSearching(
                 id = searchingId,
-                text = DostResponder.webSearchingReply(showGame = showGame, style = style),
-                totalSites = 3,
+                text = "Checking...",
+                totalSites = 1,
                 completedSites = 0,
                 showMiniGame = showGame,
-                progressUnit = "sources",
+                progressUnit = "direct",
                 timestamp = currentTime()
             )
         )
 
-        answerer.fetchAnswer(question, object : MultiSourceWebAnswerer.AnswerCallback {
-            override fun onSourceProgress(
-                completedCount: Int,
-                totalCount: Int,
-                source: MultiSourceWebAnswerer.WebSource
-            ) {
-                val idx = messages.indexOfFirst { it.id == searchingId }
-                if (idx == -1) return
-                val current = messages[idx]
-                if (current is ChatMessage.DostSearching) {
-                    messages[idx] = current.copy(completedSites = completedCount, totalSites = totalCount)
-                    adapter.notifyItemChanged(idx)
-                }
-            }
-
-            override fun onComplete(answer: SynthesizedAnswer?, failedSources: List<String>) {
+        answerer.fetchAnswer(query, object : MultiSourceWebAnswerer.AnswerCallback {
+            override fun onComplete(answer: SynthesizedAnswer?) {
                 val finalMessage: ChatMessage = if (answer != null) {
                     ChatMessage.DostWebAnswer(
                         id = searchingId,
@@ -573,7 +504,7 @@ class MainActivity : AppCompatActivity() {
                         checkedSourcesText = "Source: ${answer.matchedSources.joinToString(", ")}",
                         failedNote = "",
                         disclaimerText = DostResponder.aiDisclaimer(style),
-                        shareText = DostResponder.formatShareAnswerText(question, answer),
+                        shareText = DostResponder.formatShareAnswerText(query, answer),
                         timestamp = currentTime()
                     )
                 } else {
@@ -586,150 +517,6 @@ class MainActivity : AppCompatActivity() {
                 deliverWithOptionalGameBanner(searchingId, finalMessage, style)
             }
         })
-    }
-
-    private fun handleProductUrlSearch(parsed: ParsedQuery, style: DostStyle) {
-        val fetcher = priceFetcher
-        if (fetcher == null) {
-            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
-            return
-        }
-
-        webAnswerer?.cancelAll()
-        val url = parsed.extractedUrl ?: return
-        val initialSites = parsed.targetSites
-        val searchingId = nextId()
-        val showGame = savedStorage.isMiniGameEnabled
-        activeSearchingBubbleId = searchingId
-
-        appendMessage(
-            ChatMessage.DostSearching(
-                id = searchingId,
-                text = DostResponder.searchingReply(initialSites, showGame = showGame, style = style),
-                totalSites = initialSites.size,
-                completedSites = 0,
-                showMiniGame = showGame,
-                progressUnit = "sites",
-                timestamp = currentTime()
-            )
-        )
-
-        fetcher.extractTitleFromProductUrl(url, style, object : LivePriceFetcher.LinkTitleCallback {
-            override fun onTitleExtracted(
-                cleanTitle: String?,
-                sourceSite: StoreSite?,
-                pageResult: ProductResult?
-            ) {
-                val effectiveQuery = cleanTitle?.takeIf { it.length >= 4 }
-                    ?: parsed.cleanedQuery.takeIf { it.length >= 3 }
-
-                if (effectiveQuery == null) {
-                    activeSearchingBubbleId = null
-                    replaceMessage(
-                        searchingId,
-                        ChatMessage.DostText(
-                            id = searchingId,
-                            text = DostResponder.linkExtractionFailedReply(style),
-                            timestamp = currentTime()
-                        )
-                    )
-                    return
-                }
-
-                val category = QueryParser.detectCategory(effectiveQuery)
-                val targetSites = QueryParser.getTargetSites(category)
-                replaceMessage(
-                    searchingId,
-                    ChatMessage.DostSearching(
-                        id = searchingId,
-                        text = DostResponder.searchingReply(targetSites, showGame = showGame, style = style),
-                        totalSites = targetSites.size,
-                        completedSites = if (pageResult != null) 1 else 0,
-                        showMiniGame = showGame,
-                        progressUnit = "sites",
-                        timestamp = currentTime()
-                    )
-                )
-
-                executeFetchIntoBubble(searchingId, effectiveQuery, targetSites, style, pageResult)
-            }
-        })
-    }
-
-    private fun runFiveSiteLiveSearch(
-        query: String,
-        sites: List<StoreSite>,
-        style: DostStyle,
-        seedResult: ProductResult?
-    ) {
-        if (priceFetcher == null) {
-            appendMessage(ChatMessage.DostText(nextId(), DostResponder.noResultsReply(style), currentTime()))
-            return
-        }
-
-        webAnswerer?.cancelAll()
-        val searchingId = nextId()
-        val showGame = savedStorage.isMiniGameEnabled
-        activeSearchingBubbleId = searchingId
-        appendMessage(
-            ChatMessage.DostSearching(
-                id = searchingId,
-                text = DostResponder.searchingReply(sites, showGame = showGame, style = style),
-                totalSites = sites.size,
-                completedSites = 0,
-                showMiniGame = showGame,
-                progressUnit = "sites",
-                timestamp = currentTime()
-            )
-        )
-        executeFetchIntoBubble(searchingId, query, sites, style, seedResult)
-    }
-
-    private fun executeFetchIntoBubble(
-        bubbleId: Long,
-        query: String,
-        sites: List<StoreSite>,
-        style: DostStyle,
-        seedResult: ProductResult?
-    ) {
-        priceFetcher?.fetchPrices(
-            query = query,
-            sites = sites,
-            style = style,
-            seedResult = seedResult,
-            callback = object : LivePriceFetcher.FetchCallback {
-                override fun onSiteProgress(
-                    completedCount: Int,
-                    totalCount: Int,
-                    lastSite: StoreSite
-                ) {
-                    val idx = messages.indexOfFirst { it.id == bubbleId }
-                    if (idx == -1) return
-                    val current = messages[idx]
-                    if (current is ChatMessage.DostSearching) {
-                        messages[idx] = current.copy(completedSites = completedCount)
-                        adapter.notifyItemChanged(idx)
-                    }
-                }
-
-                override fun onComplete(
-                    results: List<ProductResult>,
-                    failedSites: List<StoreSite>
-                ) {
-                    val resultMsg = ChatMessage.DostResults(
-                        id = bubbleId,
-                        summaryText = DostResponder.resultsSummary(results, style),
-                        advisorNote = DostResponder.buildAdvisorNote(results, style),
-                        queryTitle = query,
-                        results = results,
-                        failedSiteNote = DostResponder.failedSitesNote(failedSites, style),
-                        shareText = DostResponder.formatShareDealText(query, results),
-                        timestamp = currentTime()
-                    )
-                    deliverWithOptionalGameBanner(bubbleId, resultMsg, style)
-                }
-            }
-        )
     }
 
     private fun deliverWithOptionalGameBanner(
@@ -748,7 +535,6 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.results_ready_btn)
             }
             messages[idx] = current.copy(
-                completedSites = current.totalSites,
                 resultsReady = true,
                 readyBannerText = banner
             )

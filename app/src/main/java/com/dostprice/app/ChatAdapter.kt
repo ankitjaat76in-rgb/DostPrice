@@ -262,7 +262,7 @@ class ChatAdapter(
 
             typingContainer.visibility = View.VISIBLE
             tvTypingFooter.visibility = View.GONE
-            tvSearchProgress.text = "${msg.completedSites}/${msg.totalSites} ${msg.progressUnit} checked"
+            tvSearchProgress.visibility = View.GONE
             tvTime.text = msg.timestamp
 
             if (msg.resultsReady) {

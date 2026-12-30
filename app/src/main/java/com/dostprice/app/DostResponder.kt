@@ -98,9 +98,9 @@ object DostResponder {
 
     fun aiDisclaimer(style: DostStyle = DostStyle.HINGLISH): String {
         return if (style == DostStyle.ENGLISH) {
-            "Direct information fetched from the internet — please double-check if needed."
+            "Direct information fetched from the internet — please double-check once."
         } else {
-            "Ye seedhi internet se aayi jankari hai — zaroorat ho to ek baar khud bhi check kar lein."
+            "Seedhi internet se aayi jankari — ek baar khud bhi check zaroor kar lein."
         }
     }
 

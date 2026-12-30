@@ -21,10 +21,10 @@ data class ParsedQuery(
 )
 
 /**
- * Dual-mode query router & smart Hinglish parser:
- * - Mode A: SMALL_TALK (greetings, thanks, ok, bye)
- * - Mode B: SHOPPING (official store URLs or shopping/product keywords)
- * - Mode C: WEB_QUESTION (any GK, current affairs, factual, or '?' question without shopping intent)
+ * Strict dual-mode query router & smart Hinglish parser:
+ * - Mode A (SMALL_TALK): simple greetings/thanks/ok/bye
+ * - Mode B (SHOPPING): ONLY when input contains http(s) URL OR an explicit shopping whitelist keyword
+ * - Mode C (WEB_QUESTION): the DEFAULT else branch for every other question/message
  */
 object QueryParser {
 
@@ -48,25 +48,23 @@ object QueryParser {
         "joggers", "trackpant", "suit", "blazer", "lehenga", "handbag", "wallet"
     )
 
-    private val SHOPPING_KEYWORDS = setOf(
-        "price", "prices", "rate", "rates", "buy", "cost", "deal", "deals",
-        "offer", "offers", "discount", "sasta", "under", "budget", "order",
-        "phone", "mobile", "smartphone", "iphone", "samsung", "oneplus", "xiaomi",
-        "redmi", "realme", "vivo", "oppo", "pixel", "motorola", "laptop", "macbook",
-        "tablet", "ipad", "tv", "earbuds", "headphones", "headset", "speaker",
-        "boat", "jbl", "sony", "smartwatch", "camera", "fridge", "ac", "cooler",
-        "mixer", "washing", "monitor", "keyboard", "mouse", "ssd", "router",
-        "charger", "powerbank", "perfume", "bag", "backpack", "bottle"
-    ) + FASHION_KEYWORDS
+    // Strict whitelist — Mode B (5-site shopping check) ONLY triggers when one of these matches
+    // or when an http:// or https:// URL is present.
+    private val SHOPPING_TOKEN_WHITELIST = setOf(
+        "price", "rate", "buy", "kharid", "kharidna", "kharide", "sasta",
+        "deal", "deals", "offer", "offers", "discount", "amazon", "flipkart",
+        "myntra", "ajio", "croma", "meesho", "reliancedigital", "vijaysales",
+        "iphone", "samsung", "phone", "mobile", "laptop", "tv", "shoes",
+        "shoe", "sneaker", "sneakers", "watch", "watches", "earbuds",
+        "headphone", "headphones", "tshirt", "t-shirt", "shirt", "jeans",
+        "kurta", "kurti"
+    )
 
-    private val QUESTION_KEYWORDS = setOf(
-        "kaun", "kon", "kya", "kab", "kahan", "kaha", "kyu", "kyun", "kaise",
-        "who", "what", "when", "where", "why", "how", "which", "whom",
-        "pm", "cm", "president", "capital", "history", "meaning", "matlab",
-        "define", "definition", "explain", "difference", "population", "ceo",
-        "founder", "inventor", "weather", "score", "match", "news", "formula",
-        "fullform", "full form", "tallest", "largest", "smallest", "fastest",
-        "distance", "currency", "language", "gdp", "birthday", "age", "height"
+    private val SHOPPING_PHRASE_WHITELIST = listOf(
+        "kitne ka",
+        "kitna ka",
+        "under ",
+        "ke andar"
     )
 
     private val ACCESSORY_KEYWORDS = setOf(
@@ -99,7 +97,7 @@ object QueryParser {
         val cleaned = cleanProductQuery(textWithoutUrl)
         val category = detectCategory(cleaned.ifEmpty { trimmed })
         val sites = getTargetSites(category)
-        val mode = classifyMode(trimmed, hasUrl = (urlMatch != null), maxBudget = maxBudget)
+        val mode = classifyMode(trimmed, hasUrl = (urlMatch != null))
 
         return ParsedQuery(
             mode = mode,
@@ -114,35 +112,32 @@ object QueryParser {
     }
 
     /**
-     * Classifies user input into Mode A (SMALL_TALK), Mode B (SHOPPING), or Mode C (WEB_QUESTION).
+     * Strict 3-mode router:
+     * - Mode A (SMALL_TALK): greetings, thanks, ok, bye
+     * - Mode B (SHOPPING): ONLY if input contains http(s) URL OR explicit shopping whitelist keyword/phrase
+     * - Mode C (WEB_QUESTION): ALWAYS the default `else` branch for everything else!
      */
-    fun classifyMode(rawInput: String, hasUrl: Boolean = false, maxBudget: Int? = null): QueryMode {
+    fun classifyMode(rawInput: String, hasUrl: Boolean = false): QueryMode {
         val trimmed = rawInput.trim()
-        if (hasUrl) return QueryMode.SHOPPING
-        if (DostResponder.detectSmallTalkReply(trimmed) != null) return QueryMode.SMALL_TALK
-
         val lower = trimmed.lowercase(Locale.ROOT)
+
+        if (hasUrl || lower.contains("http://") || lower.contains("https://")) {
+            return QueryMode.SHOPPING
+        }
+
+        if (DostResponder.detectSmallTalkReply(trimmed) != null) {
+            return QueryMode.SMALL_TALK
+        }
+
         val tokens = lower.split(Regex("[^a-z0-9-]+")).filter { it.isNotEmpty() }.toSet()
+        val matchesShoppingToken = tokens.any { it in SHOPPING_TOKEN_WHITELIST }
+        val matchesShoppingPhrase = SHOPPING_PHRASE_WHITELIST.any { lower.contains(it) }
 
-        val hasShoppingIntent = maxBudget != null ||
-            tokens.any { it in SHOPPING_KEYWORDS } ||
-            lower.contains("kitne ka") ||
-            lower.contains("kitna ka") ||
-            lower.contains("ke andar") ||
-            lower.contains("ka rate") ||
-            lower.contains("ka price") ||
-            lower.contains("buy ")
-
-        val hasQuestionIntent = trimmed.endsWith("?") ||
-            tokens.any { it in QUESTION_KEYWORDS } ||
-            lower.contains("full form") ||
-            lower.contains("batao ") ||
-            lower.contains("matlab kya")
-
-        return when {
-            hasShoppingIntent -> QueryMode.SHOPPING
-            hasQuestionIntent -> QueryMode.WEB_QUESTION
-            else -> QueryMode.SHOPPING
+        return if (matchesShoppingToken || matchesShoppingPhrase) {
+            QueryMode.SHOPPING
+        } else {
+            // Default: EVERY non-shopping message goes to direct Wikipedia + DuckDuckGo web lookup
+            QueryMode.WEB_QUESTION
         }
     }
 
